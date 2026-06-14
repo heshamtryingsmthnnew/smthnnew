@@ -1443,6 +1443,9 @@ UI Fixes 2 (UI_FIXES_2_BRIEF.md) ✅ COMPLETE
     an empty Home screen. handleActivateSession(sessionId) = clearWorkspace()
     + dispatch(ACTIVATE_SESSION, sessionId) — wired to the sidebar session
     name/label click.
+    CAUTION: handleReset deactivates (Home gesture only) — use clearWorkspace
+    for any visual-only clear that must preserve session pointers (e.g.
+    loadHistoricalSolve, see Brief 07.1 below).
   - Sidebar session row: gained a chevron disclosure button (mirrors the
     bucket header pattern) for TOGGLE_SESSION (expand/collapse). The session
     name/label click now activates the session via handleActivateSession.
@@ -1977,6 +1980,137 @@ Phase 5a — Reopened Session Names (Brief 6.1, new)
     scripts/verify/run.js (51/51 pass). tsc --noEmit clean.
   - BUILD_VERSION: "v4.8.1-reopened-names"
 
+Phase 5a — Recency Sidebar + Access Tracking (new)
+  - backend/migrations/003_session_last_accessed.sql: APPLIED AND VERIFIED.
+    Adds sessions.last_accessed_at timestamptz NOT NULL DEFAULT now(),
+    backfills from last_solve_at, and revises get_or_create_active_session
+    (same 5-arg signature as 002 — CREATE OR REPLACE, no new overload) so
+    both attach branches (activation + in-window clustering) and the insert
+    path set last_accessed_at = p_now alongside last_solve_at. Everything
+    else in the function is byte-for-byte unchanged from 002. Post-apply
+    verification confirmed: information_schema.columns shows
+    last_accessed_at (timestamp with time zone, NOT NULL, default now())
+    on public.sessions; pg_get_function_identity_arguments shows exactly
+    one get_or_create_active_session row with the 5-arg signature
+    (p_user_id uuid, p_anon_session_id text, p_now timestamp with time zone,
+    p_cluster_hours numeric, p_active_session_id uuid) — no stale overload.
+  - backend/index.js GET /sessions: select clause includes last_accessed_at;
+    result ordered by last_accessed_at descending (was last_solve_at); each
+    returned session object includes last_accessed_at.
+  - backend/index.js: new POST /sessions/:id/access. Auth + ownership check
+    mirrors PATCH /sessions/:id/rename exactly (JWT user_id OR X-Session-Id
+    anon key; 404 if session not found, 403 on owner mismatch — no write/log
+    on failure). On success: UPDATE sessions SET last_accessed_at = now()
+    WHERE id = :id, fires logEvent({ kind: 'session.reopened', ... }), returns
+    { ok: true, last_accessed_at }. Distinct from POST /events (a
+    fire-and-forget log sink that must never mutate domain tables) — this
+    endpoint owns the domain write, the event log rides alongside it.
+  - backend/eventKinds.js: session.reopened registered under the Session
+    group — "User deliberately reopened (activated) a session via POST
+    /sessions/:id/access. Bumps last_accessed_at — the recency-sidebar
+    engagement signal."
+  - frontend/src/app/state/sessionReducer.ts:
+      SessionMeta gains last_accessed_at: string.
+      New exported constant RECENT_SECTION_COUNT = 5.
+      New action SESSION_ACCESSED { sessionId; at } — optimistically bumps
+      a session's last_accessed_at (sidebar reorders instantly, ahead of the
+      POST /sessions/:id/access round-trip).
+      SOLVE_RECONCILED sets last_accessed_at = solve.created_at in both the
+      is_new (new session) branch and the existing-session update branch — a
+      solve is also an access.
+      REMOVED entirely: BucketKey type, expandedBuckets (State + initialState),
+      TOGGLE_BUCKET action + reducer case, getSessionBucket, getBucketedSessions.
+      New selector getRecencySections(state, recentCount = RECENT_SECTION_COUNT)
+      -> { recent: SessionMeta[], earlier: SessionMeta[] }, both sorted by
+      last_accessed_at descending; first recentCount sessions go to recent,
+      the rest to earlier.
+  - frontend/src/app/page.tsx:
+      fetchSessions maps last_accessed_at from GET /sessions into SessionMeta.
+      handleActivateSession (deliberate session-open only — never
+      handleTabNav/arrow paging): after dispatching ACTIVATE_SESSION, also
+      dispatches SESSION_ACCESSED with the current timestamp (optimistic
+      reorder) and fires axios.post(`${API_URL}/sessions/${sessionId}/access`,
+      {}, { headers }) fire-and-forget (.catch(() => {})), mirroring the
+      existing session.loaded_without_new_solve POST /events pattern.
+      Sidebar bucket loop (Today/Yesterday/This week/Older, BUCKET_LABELS,
+      TOGGLE_BUCKET) replaced with two sections from getRecencySections:
+      "Recent" (always shown when any sessions exist) and "Earlier" (only
+      when non-empty), separated by a faint divider. Session row JSX
+      (chevron + TOGGLE_SESSION, active highlight, rename affordance, nested
+      pending/solve rows) extracted unchanged into a renderSessionRow(session)
+      helper shared by both sections — only the grouping wrapper changed.
+      Sessions sorted within each section by last_accessed_at descending.
+  - scripts/verify/recencySidebar.test.js: 12 assertions — getRecencySections
+    7-session split (5 recent + 2 earlier, both descending), empty/short
+    cases (0 sessions, 3 sessions), SOLVE_RECONCILED setting last_accessed_at
+    on both new-session and existing-session branches. Wired into
+    scripts/verify/run.js (63/63 pass). tsc --noEmit clean (no BucketKey/
+    expandedBuckets/TOGGLE_BUCKET/getBucketedSessions references remain).
+  - BUILD_VERSION: "v4.9.0-recency-sidebar"
+
+Phase 5a — Brief 07.1: loadHistoricalSolve deactivation fix (new)
+  - Bug: loadHistoricalSolve dispatched DISPLAY_SOLVE then called handleReset(),
+    which (post durable-sessions) also dispatches DEACTIVATE_SESSION — nulling
+    displayedSessionId/displayedSolveId/activeSessionId immediately after
+    DISPLAY_SOLVE set them. Symptoms: notch reverted to the Ergo. watermark on
+    every sidebar solve click, and tab arrows no-op'd (handleTabNav's
+    displayedSessionId/displayedSolveId guard always failed).
+  - Fix: loadHistoricalSolve now calls clearWorkspace() instead of handleReset()
+    after the /history/get/:id response — clears artifact/composer/panels/wedge
+    state without touching session pointers, so DISPLAY_SOLVE's pointers survive.
+    handleReset() itself is UNCHANGED — Home still deactivates via
+    clearWorkspace() + DEACTIVATE_SESSION.
+  - scripts/verify/durableSessions.test.js: new criterion 6 — DISPLAY_SOLVE
+    followed by a clear that does NOT dispatch DEACTIVATE_SESSION leaves
+    displayedSessionId/displayedSolveId intact (activeSessionId still
+    untouched, view-only). Wired into the existing suite (now 19/19 for this
+    file; 66/66 overall).
+  - BUILD_VERSION: "v4.9.1-loadsolve-fix"
+
+Phase 5a — Brief 07.2: arrow entry from clean state + activation auto-expand (new)
+  - Confirmed the live arrow-nav path: handleTabNav (page.tsx) is what arrow
+    onClick handlers call, and it calls loadHistoricalSolve directly with its
+    own index math. The reducer's TAB_NAV_SOLVE case is NEVER dispatched
+    anywhere in the app — it exists only as a pinned reference mirror tested
+    by scripts/verify/sessionTab.test.js (whose own header comment requires
+    keeping it in sync). Rather than fork a third nav implementation, the real
+    fix went into handleTabNav (the live path), and TAB_NAV_SOLVE +
+    sessionTab.test.js's applyTabNavSolve mirror were updated in lockstep and
+    annotated with a NOTE explaining the dead-but-pinned relationship.
+  - Change 1 (entry from clean composer): handleTabNav now checks
+    displayedSolveId first. If null (clean composer, just activated) and
+    displayedSessionId is set: getSessionSolves(...)[0] (most recent, index 0
+    of the newest-first list) is loaded via loadHistoricalSolve — same call as
+    a sidebar solve click, so it correctly uses clearWorkspace (post-07.1) and
+    does not deactivate. Either arrow (prev or next) enters at most-recent;
+    there is no "older/newer than nothing" from a positionless state. Empty
+    session (no solves) is a no-op. Once a solve is displayed, normal relative
+    cycling resumes unchanged (prev=i+1 older, next=i-1 newer, no-op at
+    boundaries). TAB_NAV_SOLVE reducer case mirrors this exactly.
+  - Change 2 (activation auto-expands sidebar): ACTIVATE_SESSION reducer case
+    now also sets expandedSessions: { ...state.expandedSessions,
+    [sessionId]: true } — the activated session expands to show its solves.
+    All other sessions' expandedSessions entries are spread through untouched
+    (never collapses or otherwise alters another session's explicit state).
+  - Decision sheet §6b refinement: activation still lands on the empty
+    composer and does NOT auto-load a solve (§6b's core rule stands). This
+    brief adds an arrow-driven entry path INTO the session's solves from that
+    empty state — pressing either arrow from a clean-but-active session loads
+    its most-recent solve, after which normal cycling applies. "No auto-load
+    on activation" and "arrows can enter from the empty state" are not in
+    tension: activation itself never loads a solve; only a subsequent arrow
+    press does.
+  - scripts/verify/sessionTab.test.js: new criterion 4 — TAB_NAV_SOLVE entry
+    from displayedSolveId === null loads getSessionSolves(...)[0] for both
+    'prev' and 'next'; empty session no-ops (same state reference); regression
+    confirms relative-cycle behavior is unchanged when displayedSolveId is set
+    (now 19/19 for this file).
+  - scripts/verify/durableSessions.test.js: new criterion 7 — ACTIVATE_SESSION
+    sets expandedSessions[sessionId] = true for the activated session while
+    leaving other sessions' entries (including ones absent from the map)
+    untouched (now 23/23 for this file). Suite total: 75/75. tsc --noEmit clean.
+  - BUILD_VERSION: "v4.9.2-arrow-entry"
+
 Phase 5 — Batch Solve (new)
   - backend: solveOne(rawInput, mode) standalone async function — full solve
     path (prompts, model call, JSON parse, verification, artifact build).
@@ -2198,6 +2332,16 @@ Phase 4 — History + Library + Auth (new)
     "could not find the function ... in the schema cache" on every solve
     until the migration was applied, the stale 4-arg overload dropped, and
     PostgREST's schema cache reloaded (`NOTIFY pgrst, 'reload schema'`).
+14. `last_accessed_at` and `last_solve_at` are different signals, split apart
+    in v4.9.0: `last_accessed_at` is the engagement signal — bumped by a solve
+    attaching (`SOLVE_RECONCILED` / `get_or_create_active_session`'s attach
+    paths) OR by a deliberate session-open (`handleActivateSession` →
+    `POST /sessions/:id/access`). `last_solve_at` reverts to its original
+    single job: the `SESSION_CLUSTER_HOURS` clustering-window comparison
+    inside `get_or_create_active_session`. The sidebar (recency
+    Recent/Earlier sections) sorts and reorders by `last_accessed_at`, never
+    `last_solve_at`. Arrow-paging (`TAB_NAV_SOLVE`/`handleTabNav`) is
+    deliberately NOT an access — it never writes either timestamp.
 
 ---
 ## 12. Library & History (Locked)
@@ -2460,6 +2604,8 @@ Current kinds:
   session.cross_kind_first_problem ✅ instrumented (insertSolve — first_kind ≠ dominant)
   session.renamed ✅ instrumented (PATCH /sessions/:id/rename)
   session.loaded_without_new_solve ✅ instrumented (frontend → POST /events, loadHistoricalSolve)
+  session.reopened ✅ instrumented (POST /sessions/:id/access — deliberate session activation,
+    bumps last_accessed_at, the recency-sidebar engagement signal)
 - Frontend: frontend.katex_render_fail, frontend.desmos_init_fail, frontend.sse_stream_break
 - Debug: debug.observation (testing-phase only, must be removed before Phase 6)
 

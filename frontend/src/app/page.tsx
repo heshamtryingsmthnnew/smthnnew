@@ -9,8 +9,8 @@ import { supabase } from '../lib/supabase';
 import { getSessionId, clearSessionId } from '../lib/session';
 import {
   sessionReducer, initialState as sessionInitialState,
-  getBucketedSessions, getSessionSolves, isSessionExpanded,
-  type BucketKey, type SessionMeta, type SolveMeta,
+  getRecencySections, getSessionSolves, isSessionExpanded,
+  type SessionMeta, type SolveMeta,
 } from './state/sessionReducer';
 
 const dmSerifDisplay = DM_Serif_Display({ subsets: ['latin'], weight: '400' });
@@ -535,9 +535,22 @@ export default function Home() {
   // Activates a session (clicking it in the sidebar): clears the workspace to an
   // empty composer and points new solves at this session (§6b — does not auto-load
   // a solve; arrows/solve-row clicks remain the path to viewing old answers).
+  // Deliberate activation is also an "access" — bumps last_accessed_at both
+  // optimistically (sidebar reorder) and server-side via POST /sessions/:id/access.
+  // Arrow paging (handleTabNav) must NOT call this.
   const handleActivateSession = useCallback((sessionId: string) => {
     clearWorkspace();
     dispatch({ type: 'ACTIVATE_SESSION', sessionId });
+    const at = new Date().toISOString();
+    dispatch({ type: 'SESSION_ACCESSED', sessionId, at });
+
+    supabase.auth.getSession().then(({ data }) => {
+      const token = data.session?.access_token;
+      const headers: Record<string, string> = { 'X-Session-Id': getSessionId() };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      axios.post(`${API_URL}/sessions/${sessionId}/access`, {}, { headers })
+        .catch(() => { /* fire-and-forget — logging failure is non-fatal */ });
+    });
   }, [clearWorkspace, dispatch]);
 
   useEffect(() => {
@@ -645,7 +658,8 @@ export default function Home() {
         res.data.sessions || [];
       const sessions: SessionMeta[] = rawSessions.map(s => ({
         id: s.id, name: s.name, source: s.source,
-        created_at: s.created_at, last_solve_at: s.last_solve_at, solve_count: s.solve_count,
+        created_at: s.created_at, last_solve_at: s.last_solve_at,
+        last_accessed_at: s.last_accessed_at, solve_count: s.solve_count,
       }));
       const solves: SolveMeta[] = rawSessions.flatMap(s =>
         (s.solves || []).map(solve => ({ ...solve, cluster_session_id: s.id, raw_input_preview: (solve as unknown as { raw_input: string }).raw_input || '' }))
@@ -730,7 +744,7 @@ export default function Home() {
         headers: { Authorization: `Bearer ${token}` },
       });
       const d = res.data;
-      handleReset();
+      clearWorkspace();
       setArtifact(d.artifact);
       artifactRef.current = d.artifact;
       setGhostQuestion(d.raw_input);
@@ -745,8 +759,18 @@ export default function Home() {
 
   // Tab nav — mirrors sidebar click pattern; reuses loadHistoricalSolve exactly
   const handleTabNav = (direction: 'prev' | 'next') => {
-    if (!sState.displayedSessionId || !sState.displayedSolveId) return;
+    if (!sState.displayedSessionId) return;
     const solves = getSessionSolves(sState, sState.displayedSessionId);
+
+    // Entry from a clean composer (e.g. just activated a session): either arrow
+    // loads the most-recent solve. From there, normal relative cycling resumes.
+    if (!sState.displayedSolveId) {
+      if (solves.length === 0) return; // session has no solves — no-op
+      dispatch({ type: 'CLEAR_TAB_MICROCOPY' });
+      loadHistoricalSolve(solves[0].id);
+      return;
+    }
+
     const i = solves.findIndex(s => s.id === sState.displayedSolveId);
     if (i === -1) return;
     const target = direction === 'prev' ? i + 1 : i - 1;
@@ -1344,7 +1368,7 @@ export default function Home() {
   })();
 
   // Sidebar session hierarchy — computed every render (derived, never stored)
-  const buckets = getBucketedSessions(sState);
+  const { recent, earlier } = getRecencySections(sState);
   const hasSessions = Object.keys(sState.sessionsById).length > 0;
   const pendingSolvesArr = Object.values(sState.pendingSolves);
 
@@ -1356,9 +1380,134 @@ export default function Home() {
     return 'bg-zinc-600';
   };
 
-  // Bucket display labels
-  const BUCKET_LABELS: Record<BucketKey, string> = {
-    today: 'Today', yesterday: 'Yesterday', week: 'This week', older: 'Older',
+  // Renders one session row: expand chevron + TOGGLE_SESSION, active highlight,
+  // rename affordance, nested pending/solve rows. Shared by the Recent and Earlier
+  // sections — only the grouping wrapper differs.
+  const renderSessionRow = (session: SessionMeta) => {
+    const sessionSolves = getSessionSolves(sState, session.id);
+    const isSessionOpen = isSessionExpanded(sState, session.id);
+    const pendingForSession = pendingSolvesArr.filter(p => p.optimisticSessionId === session.id);
+    const isRenaming = renamingSessionId === session.id;
+    return (
+      <div key={session.id}>
+        {/* Session header row */}
+        <div className={`group relative flex items-center px-3 py-1.5 transition-colors hover:bg-white/[0.03] ${sState.activeSessionId === session.id ? 'bg-white/[0.04]' : ''}`}>
+          {/* Expand/collapse chevron */}
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); dispatch({ type: 'TOGGLE_SESSION', sessionId: session.id }); }}
+            className="mr-1.5 flex-shrink-0 p-0.5 text-zinc-600 transition-colors hover:text-zinc-400"
+            title={isSessionOpen ? 'Collapse' : 'Expand'}
+          >
+            <svg
+              width="7" height="7" viewBox="0 0 8 8" fill="currentColor"
+              className={`transition-transform duration-150 ${isSessionOpen ? 'rotate-90' : ''}`}
+            >
+              <polygon points="2,1 6,4 2,7" />
+            </svg>
+          </button>
+          {/* Batch session icon */}
+          {session.source === 'batch' && (
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="mr-1.5 flex-shrink-0 text-zinc-500">
+              <polygon points="12 2 2 7 12 12 22 7 12 2" />
+              <polyline points="2 17 12 22 22 17" />
+              <polyline points="2 12 12 17 22 12" />
+            </svg>
+          )}
+          {/* Session name / rename input — click activates this session */}
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); handleActivateSession(session.id); }}
+            className="min-w-0 flex-1 text-left"
+            title="Activate session — new solves attach here"
+          >
+            {isRenaming ? (
+              <input
+                autoFocus
+                value={renameInput}
+                onChange={(e) => setRenameInput(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const trimmed = renameInput.trim();
+                    if (trimmed && trimmed.length <= 200) {
+                      const { data: sd } = await supabase.auth.getSession();
+                      const hdrs: Record<string, string> = { 'X-Session-Id': getSessionId() };
+                      if (sd.session?.access_token) hdrs['Authorization'] = `Bearer ${sd.session.access_token}`;
+                      axios.patch(`${API_URL}/sessions/${session.id}/rename`, { name: trimmed }, { headers: hdrs })
+                        .then(() => dispatch({ type: 'SESSION_RENAMED', sessionId: session.id, name: trimmed }))
+                        .catch(console.warn);
+                    }
+                    setRenamingSessionId(null);
+                  }
+                  if (e.key === 'Escape') { e.stopPropagation(); setRenamingSessionId(null); }
+                }}
+                onBlur={() => setRenamingSessionId(null)}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full bg-transparent text-[13px] text-zinc-200 outline-none"
+              />
+            ) : (
+              <span className="block truncate text-[13px] text-zinc-300">
+                {session.name || 'Unnamed session'}
+              </span>
+            )}
+          </button>
+          {/* Solve count badge */}
+          {!isRenaming && (
+            <span className="ml-1 flex-shrink-0 text-[11px] text-zinc-600">{session.solve_count}</span>
+          )}
+          {/* Pencil rename button — revealed on row hover */}
+          {!isRenaming && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setRenamingSessionId(session.id);
+                setRenameInput(session.name || '');
+              }}
+              className="ml-1 hidden flex-shrink-0 rounded p-0.5 text-zinc-600 transition hover:text-zinc-300 group-hover:block"
+              title="Rename session"
+            >
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+            </button>
+          )}
+        </div>
+
+        {/* Solve rows under session */}
+        {isSessionOpen && (
+          <div>
+            {/* Pending solves for this session */}
+            {pendingForSession.map(pending => (
+              <div key={pending.nonce} className="flex items-center gap-2 py-1.5 pl-6 pr-3 opacity-50">
+                <div className="h-[6px] w-[6px] flex-shrink-0 animate-pulse rounded-full bg-zinc-500" />
+                <span className="truncate text-[13px] italic text-zinc-500">solving…</span>
+              </div>
+            ))}
+            {/* Real solve rows */}
+            {sessionSolves.map(solve => {
+              const isActiveSolve = sState.displayedSolveId === solve.id;
+              return (
+                <button
+                  key={solve.id}
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); loadHistoricalSolve(solve.id); }}
+                  className={`flex w-full items-start gap-2 py-1.5 pl-6 pr-3 text-left transition-colors ${isActiveSolve ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]'}`}
+                >
+                  <span className={`mt-[5px] h-[6px] w-[6px] flex-shrink-0 rounded-full ${badgeDotColor(solve.badge)}`} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] text-zinc-300">{solve.raw_input_preview}</p>
+                    <p className="text-[11px] text-zinc-600">{relativeTime(solve.created_at)}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -1545,162 +1694,24 @@ export default function Home() {
                   </div>
                 ))}
 
-                {/* Time bucket sections */}
-                {(Object.keys(BUCKET_LABELS) as BucketKey[]).map(bucketKey => {
-                  const sessionsInBucket = buckets[bucketKey];
-                  if (sessionsInBucket.length === 0) return null;
-                  const isBucketExpanded = sState.expandedBuckets[bucketKey];
-                  return (
-                    <div key={bucketKey} className="mb-1">
-                      {/* Bucket header row */}
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); dispatch({ type: 'TOGGLE_BUCKET', bucketKey }); }}
-                        className="flex w-full items-center gap-1.5 px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-600 transition-colors hover:text-zinc-400"
-                      >
-                        <svg
-                          width="7" height="7" viewBox="0 0 8 8" fill="currentColor"
-                          className={`flex-shrink-0 transition-transform duration-150 ${isBucketExpanded ? 'rotate-90' : ''}`}
-                        >
-                          <polygon points="2,1 6,4 2,7" />
-                        </svg>
-                        <span>{BUCKET_LABELS[bucketKey]}</span>
-                      </button>
+                {/* Recent sessions — sorted by last_accessed_at descending */}
+                {recent.length > 0 && (
+                  <div className="mb-1">
+                    <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-600">Recent</div>
+                    {recent.map(renderSessionRow)}
+                  </div>
+                )}
 
-                      {isBucketExpanded && (
-                        <>
-                          {/* Session rows */}
-                          {sessionsInBucket.map(session => {
-                            const sessionSolves = getSessionSolves(sState, session.id);
-                            const isSessionOpen = isSessionExpanded(sState, session.id);
-                            const pendingForSession = pendingSolvesArr.filter(p => p.optimisticSessionId === session.id);
-                            const isRenaming = renamingSessionId === session.id;
-                            return (
-                              <div key={session.id}>
-                                {/* Session header row */}
-                                <div className={`group relative flex items-center px-3 py-1.5 transition-colors hover:bg-white/[0.03] ${sState.activeSessionId === session.id ? 'bg-white/[0.04]' : ''}`}>
-                                  {/* Expand/collapse chevron — mirrors bucket header disclosure */}
-                                  <button
-                                    type="button"
-                                    onClick={(e) => { e.stopPropagation(); dispatch({ type: 'TOGGLE_SESSION', sessionId: session.id }); }}
-                                    className="mr-1.5 flex-shrink-0 p-0.5 text-zinc-600 transition-colors hover:text-zinc-400"
-                                    title={isSessionOpen ? 'Collapse' : 'Expand'}
-                                  >
-                                    <svg
-                                      width="7" height="7" viewBox="0 0 8 8" fill="currentColor"
-                                      className={`transition-transform duration-150 ${isSessionOpen ? 'rotate-90' : ''}`}
-                                    >
-                                      <polygon points="2,1 6,4 2,7" />
-                                    </svg>
-                                  </button>
-                                  {/* Batch session icon */}
-                                  {session.source === 'batch' && (
-                                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="mr-1.5 flex-shrink-0 text-zinc-500">
-                                      <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                                      <polyline points="2 17 12 22 22 17" />
-                                      <polyline points="2 12 12 17 22 12" />
-                                    </svg>
-                                  )}
-                                  {/* Session name / rename input — click activates this session */}
-                                  <button
-                                    type="button"
-                                    onClick={(e) => { e.stopPropagation(); handleActivateSession(session.id); }}
-                                    className="min-w-0 flex-1 text-left"
-                                    title="Activate session — new solves attach here"
-                                  >
-                                    {isRenaming ? (
-                                      <input
-                                        autoFocus
-                                        value={renameInput}
-                                        onChange={(e) => setRenameInput(e.target.value)}
-                                        onKeyDown={async (e) => {
-                                          if (e.key === 'Enter') {
-                                            e.preventDefault();
-                                            const trimmed = renameInput.trim();
-                                            if (trimmed && trimmed.length <= 200) {
-                                              const { data: sd } = await supabase.auth.getSession();
-                                              const hdrs: Record<string, string> = { 'X-Session-Id': getSessionId() };
-                                              if (sd.session?.access_token) hdrs['Authorization'] = `Bearer ${sd.session.access_token}`;
-                                              axios.patch(`${API_URL}/sessions/${session.id}/rename`, { name: trimmed }, { headers: hdrs })
-                                                .then(() => dispatch({ type: 'SESSION_RENAMED', sessionId: session.id, name: trimmed }))
-                                                .catch(console.warn);
-                                            }
-                                            setRenamingSessionId(null);
-                                          }
-                                          if (e.key === 'Escape') { e.stopPropagation(); setRenamingSessionId(null); }
-                                        }}
-                                        onBlur={() => setRenamingSessionId(null)}
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="w-full bg-transparent text-[13px] text-zinc-200 outline-none"
-                                      />
-                                    ) : (
-                                      <span className="block truncate text-[13px] text-zinc-300">
-                                        {session.name || 'Unnamed session'}
-                                      </span>
-                                    )}
-                                  </button>
-                                  {/* Solve count badge */}
-                                  {!isRenaming && (
-                                    <span className="ml-1 flex-shrink-0 text-[11px] text-zinc-600">{session.solve_count}</span>
-                                  )}
-                                  {/* Pencil rename button — revealed on row hover */}
-                                  {!isRenaming && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setRenamingSessionId(session.id);
-                                        setRenameInput(session.name || '');
-                                      }}
-                                      className="ml-1 hidden flex-shrink-0 rounded p-0.5 text-zinc-600 transition hover:text-zinc-300 group-hover:block"
-                                      title="Rename session"
-                                    >
-                                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                        <path d="M12 20h9" />
-                                        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                                      </svg>
-                                    </button>
-                                  )}
-                                </div>
-
-                                {/* Solve rows under session */}
-                                {isSessionOpen && (
-                                  <div>
-                                    {/* Pending solves for this session */}
-                                    {pendingForSession.map(pending => (
-                                      <div key={pending.nonce} className="flex items-center gap-2 py-1.5 pl-6 pr-3 opacity-50">
-                                        <div className="h-[6px] w-[6px] flex-shrink-0 animate-pulse rounded-full bg-zinc-500" />
-                                        <span className="truncate text-[13px] italic text-zinc-500">solving…</span>
-                                      </div>
-                                    ))}
-                                    {/* Real solve rows */}
-                                    {sessionSolves.map(solve => {
-                                      const isActiveSolve = sState.displayedSolveId === solve.id;
-                                      return (
-                                        <button
-                                          key={solve.id}
-                                          type="button"
-                                          onClick={(e) => { e.stopPropagation(); loadHistoricalSolve(solve.id); }}
-                                          className={`flex w-full items-start gap-2 py-1.5 pl-6 pr-3 text-left transition-colors ${isActiveSolve ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]'}`}
-                                        >
-                                          <span className={`mt-[5px] h-[6px] w-[6px] flex-shrink-0 rounded-full ${badgeDotColor(solve.badge)}`} />
-                                          <div className="min-w-0 flex-1">
-                                            <p className="truncate text-[13px] text-zinc-300">{solve.raw_input_preview}</p>
-                                            <p className="text-[11px] text-zinc-600">{relativeTime(solve.created_at)}</p>
-                                          </div>
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </>
-                      )}
+                {/* Earlier sessions — only rendered when non-empty */}
+                {earlier.length > 0 && (
+                  <>
+                    <div className="mx-3 my-2 border-t border-white/[0.05]" />
+                    <div className="mb-1">
+                      <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-600">Earlier</div>
+                      {earlier.map(renderSessionRow)}
                     </div>
-                  );
-                })}
+                  </>
+                )}
 
                 {/* Sign-in prompt for anon users who have sessions */}
                 {!user && sState.loadStatus === 'loaded' && hasSessions && (

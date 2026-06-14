@@ -36,6 +36,7 @@ const EVENT_KINDS = Object.freeze({
   'session.loaded_without_new_solve': 'User opened an old session but fired no new solve. Browsing vs continuing — OPEN QUESTION 2 signal.',
   'session.cross_kind_first_problem': 'Session first problem_kind differs from the dominant kind. Workflow-mix signal.',
   'session.cluster_boundary':         'New solve created a new session because the prior solve fell outside SESSION_CLUSTER_HOURS. Measures whether 4h is the binding threshold.',
+  'session.reopened':                 'User deliberately reopened (activated) a session via POST /sessions/:id/access. Bumps last_accessed_at — the recency-sidebar engagement signal.',
 
   // Frontend (registered now, instrumented in a future commit)
   'frontend.katex_render_fail': 'KaTeXBoundary tripped — invalid LaTeX rendered',

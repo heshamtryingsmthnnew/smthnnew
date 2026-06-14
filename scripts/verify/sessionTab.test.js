@@ -13,10 +13,23 @@ function getSessionSolves(state, sessionId) {
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 }
 
-// Mirrors the TAB_NAV_SOLVE reducer case exactly.
+// Mirrors the TAB_NAV_SOLVE reducer case exactly (including the PHASE_5A_BRIEF_07_2
+// entry case for a clean composer with displayedSolveId === null).
 function applyTabNavSolve(state, direction) {
-  if (!state.displayedSessionId || !state.displayedSolveId) return state;
+  if (!state.displayedSessionId) return state;
   const solves = getSessionSolves(state, state.displayedSessionId);
+
+  // Entry from a clean composer: either arrow loads the most-recent solve.
+  if (!state.displayedSolveId) {
+    if (solves.length === 0) return state;
+    const target = solves[0];
+    return {
+      ...state,
+      displayedSolveId: target.id,
+      displayedSessionId: target.cluster_session_id,
+    };
+  }
+
   const i = solves.findIndex(s => s.id === state.displayedSolveId);
   if (i === -1) return state;
   // newest-first: prev = older = i+1, next = newer = i-1
@@ -151,6 +164,43 @@ console.log('\n[3] tabMicrocopy — CLEAR_TAB_MICROCOPY and initial state\n');
   // Initial state equivalent (from sessionReducer initialState)
   const initial = { tabMicrocopy: null };
   assert(initial.tabMicrocopy === null, 'initialState tabMicrocopy starts null (reload-equivalent)');
+}
+
+// ---- ACCEPTANCE CRITERION 4 (PHASE_5A_BRIEF_07_2): entry from a clean composer ----
+
+console.log('\n[4] TAB_NAV_SOLVE — entry from a clean composer (displayedSolveId === null)\n');
+
+// Either arrow, from a clean-but-active session, loads the most-recent solve (solve-c, idx 0)
+{
+  const state = { ...baseState, displayedSolveId: null };
+  const s = applyTabNavSolve(state, 'prev');
+  assert(s.displayedSolveId === 'solve-c', 'prev from clean composer enters at most-recent solve');
+  assert(s.displayedSessionId === SESSION_ID, 'displayedSessionId set to the entered session');
+}
+{
+  const state = { ...baseState, displayedSolveId: null };
+  const s = applyTabNavSolve(state, 'next');
+  assert(s.displayedSolveId === 'solve-c', 'next from clean composer also enters at most-recent solve');
+}
+
+// Empty session (no solves) → no-op
+{
+  const EMPTY_SESSION = 'session-empty';
+  const state = {
+    ...baseState,
+    sessionsById: { ...baseState.sessionsById, [EMPTY_SESSION]: { id: EMPTY_SESSION, name: 'Empty', source: 'auto',
+      created_at: '2026-01-02T00:00:00Z', last_solve_at: '2026-01-02T00:00:00Z', solve_count: 0 } },
+    displayedSessionId: EMPTY_SESSION,
+    displayedSolveId: null,
+  };
+  const s = applyTabNavSolve(state, 'prev');
+  assert(s === state, 'entry on an empty session is a no-op (same state reference)');
+}
+
+// Existing relative-cycle behavior unchanged when displayedSolveId is non-null (regression)
+{
+  const s = applyTabNavSolve({ ...baseState, displayedSolveId: 'solve-c' }, 'prev');
+  assert(s.displayedSolveId === 'solve-b', 'regression: relative-cycle prev still moves to older when displayedSolveId is set');
 }
 
 // ---- Summary ----

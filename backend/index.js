@@ -34,7 +34,7 @@ const batchUpload = multer({
   },
 });
 
-const BUILD_VERSION = "v4.7.1-notch";
+const BUILD_VERSION = "v4.9.2-arrow-entry";
 const WOLFRAM_APP_ID = process.env.WOLFRAM_APP_ID;
 const SOLUTION_MODEL = process.env.SOLUTION_MODEL || 'claude-sonnet-4-5';
 
@@ -2773,7 +2773,7 @@ app.get('/sessions', async (req, res) => {
     // Fetch sessions owned by this owner
     let sessQuery = supabase
       .from('sessions')
-      .select('id, name, source, created_at, last_solve_at');
+      .select('id, name, source, created_at, last_solve_at, last_accessed_at');
 
     if (user) {
       sessQuery = sessQuery.eq('user_id', user.id);
@@ -2781,7 +2781,7 @@ app.get('/sessions', async (req, res) => {
       sessQuery = sessQuery.eq('anon_session_id', anonSessionId);
     }
 
-    sessQuery = sessQuery.order('last_solve_at', { ascending: false });
+    sessQuery = sessQuery.order('last_accessed_at', { ascending: false });
 
     const { data: sessions, error: sessErr } = await sessQuery;
     if (sessErr) throw sessErr;
@@ -2822,6 +2822,7 @@ app.get('/sessions', async (req, res) => {
       source: s.source,
       created_at: s.created_at,
       last_solve_at: s.last_solve_at,
+      last_accessed_at: s.last_accessed_at,
       solve_count: (solvesBySession[s.id] || []).length,
       solves: solvesBySession[s.id] || [],
     }));
@@ -2900,6 +2901,69 @@ app.patch('/sessions/:id/rename', async (req, res) => {
   } catch (err) {
     console.error('[/sessions/rename] error:', err.message);
     res.status(500).json({ error: 'Failed to rename session' });
+  }
+});
+
+// ---- POST /sessions/:id/access — record a deliberate session reopen (bumps last_accessed_at) ----
+// Distinct from POST /events: /events is a fire-and-forget log sink and must not mutate domain
+// tables. This endpoint owns the last_accessed_at write; the analytics event is logged alongside.
+app.post('/sessions/:id/access', async (req, res) => {
+  const { id } = req.params;
+
+  const authHeader = req.headers['authorization'] || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const user = token ? getUserFromToken(token) : null;
+  const anonSessionId = req.headers['x-session-id'] || null;
+
+  if (!user && !anonSessionId) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  try {
+    // Fetch session to verify ownership (mirrors /sessions/:id/rename exactly)
+    const { data: session, error: fetchErr } = await supabase
+      .from('sessions')
+      .select('id, user_id, anon_session_id')
+      .eq('id', id)
+      .single();
+
+    if (fetchErr || !session) {
+      return res.status(404).json({ error: 'Session not found' });
+    }
+
+    const ownerOk = user
+      ? session.user_id === user.id
+      : session.anon_session_id === anonSessionId;
+
+    if (!ownerOk) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const now = new Date().toISOString();
+    const { error: updateErr } = await supabase
+      .from('sessions')
+      .update({ last_accessed_at: now })
+      .eq('id', id);
+
+    if (updateErr) throw updateErr;
+
+    logEvent({
+      kind: 'session.reopened',
+      severity: 'info',
+      sessionId: id,
+      userId: user?.id || null,
+      buildVersion: BUILD_VERSION,
+      payload: {
+        session_id: id,
+        owner_type: user ? 'authenticated' : 'anonymous',
+      },
+      message: 'Session deliberately reopened',
+    });
+
+    res.json({ ok: true, last_accessed_at: now });
+  } catch (err) {
+    console.error('[/sessions/access] error:', err.message);
+    res.status(500).json({ error: 'Failed to record session access' });
   }
 });
 

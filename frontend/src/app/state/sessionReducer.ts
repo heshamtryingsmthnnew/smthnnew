@@ -8,8 +8,12 @@ export type SessionMeta = {
   source: 'auto' | 'renamed' | 'batch' | 'reopened';
   created_at: string;
   last_solve_at: string;
+  last_accessed_at: string;
   solve_count: number;
 };
+
+// Sidebar "Recent" section size — the rest fall into "Earlier".
+export const RECENT_SECTION_COUNT = 5;
 
 export type SolveMeta = {
   id: string;
@@ -28,8 +32,6 @@ export type PendingSolve = {
   status: 'solving' | 'failed';
 };
 
-export type BucketKey = 'today' | 'yesterday' | 'week' | 'older';
-
 export type State = {
   sessionsById: Record<string, SessionMeta>;
   solvesById: Record<string, SolveMeta>;
@@ -41,7 +43,6 @@ export type State = {
   displayedSessionId: string | null; // what the workspace is currently rendering
   displayedSolveId: string | null;
 
-  expandedBuckets: Record<BucketKey, boolean>;
   expandedSessions: Record<string, boolean>; // explicit overrides only
 
   sidebarCollapsed: boolean;
@@ -66,12 +67,12 @@ export type Action =
   | { type: 'DISPLAY_SOLVE'; solveId: string }
   | { type: 'TAB_NAV_SOLVE'; direction: 'prev' | 'next' }
   | { type: 'CLEAR_TAB_MICROCOPY' }
-  | { type: 'TOGGLE_BUCKET'; bucketKey: BucketKey }
   | { type: 'TOGGLE_SESSION'; sessionId: string }
   | { type: 'SET_SIDEBAR_COLLAPSED'; value: boolean }
   | { type: 'SESSION_RENAMED'; sessionId: string; name: string }
   | { type: 'ACTIVATE_SESSION'; sessionId: string }
   | { type: 'DEACTIVATE_SESSION' }
+  | { type: 'SESSION_ACCESSED'; sessionId: string; at: string }
   // Reserved — unwired until delete brief:
   | { type: 'SOLVE_DELETED'; solveId: string }
   | { type: 'SESSION_DELETED'; sessionId: string }
@@ -88,7 +89,6 @@ export const initialState: State = {
   activeSessionId: null,
   displayedSessionId: null,
   displayedSolveId: null,
-  expandedBuckets: { today: true, yesterday: true, week: true, older: true },
   expandedSessions: {},
   sidebarCollapsed: false,
   tabMicrocopy: null,
@@ -140,6 +140,7 @@ export function sessionReducer(state: State, action: Action): State {
           source: 'auto',
           created_at: session.created_at,
           last_solve_at: solve.created_at,
+          last_accessed_at: solve.created_at,
           solve_count: 1,
         };
       } else {
@@ -149,6 +150,7 @@ export function sessionReducer(state: State, action: Action): State {
             ...newSessionsById[session.id],
             name: session.name,
             last_solve_at: solve.created_at,
+            last_accessed_at: solve.created_at,
             solve_count: newSessionsById[session.id].solve_count + 1,
           },
         };
@@ -189,9 +191,25 @@ export function sessionReducer(state: State, action: Action): State {
       };
     }
 
+    // NOTE: not dispatched by the live UI — handleTabNav (page.tsx) is the live
+    // arrow-nav path and calls loadHistoricalSolve directly. This case is kept as
+    // a pinned reference mirror (see scripts/verify/sessionTab.test.js) and is
+    // updated alongside handleTabNav to avoid further drift.
     case 'TAB_NAV_SOLVE': {
-      if (!state.displayedSessionId || !state.displayedSolveId) return state;
+      if (!state.displayedSessionId) return state;
       const solves = getSessionSolves(state, state.displayedSessionId);
+
+      // Entry from a clean composer: either arrow loads the most-recent solve.
+      if (!state.displayedSolveId) {
+        if (solves.length === 0) return state; // session has no solves — no-op
+        const target = solves[0];
+        return {
+          ...state,
+          displayedSolveId: target.id,
+          displayedSessionId: target.cluster_session_id,
+        };
+      }
+
       const i = solves.findIndex(s => s.id === state.displayedSolveId);
       if (i === -1) return state;
       // newest-first list: prev = older = i+1, next = newer = i-1
@@ -209,14 +227,19 @@ export function sessionReducer(state: State, action: Action): State {
     case 'CLEAR_TAB_MICROCOPY':
       return { ...state, tabMicrocopy: null };
 
-    case 'TOGGLE_BUCKET':
+    case 'SESSION_ACCESSED': {
+      if (!state.sessionsById[action.sessionId]) return state;
       return {
         ...state,
-        expandedBuckets: {
-          ...state.expandedBuckets,
-          [action.bucketKey]: !state.expandedBuckets[action.bucketKey],
+        sessionsById: {
+          ...state.sessionsById,
+          [action.sessionId]: {
+            ...state.sessionsById[action.sessionId],
+            last_accessed_at: action.at,
+          },
         },
       };
+    }
 
     case 'TOGGLE_SESSION': {
       const current = isSessionExpanded(state, action.sessionId);
@@ -256,6 +279,9 @@ export function sessionReducer(state: State, action: Action): State {
         displayedSessionId: action.sessionId,
         displayedSolveId: null,          // empty composer, not an old solve (§6b)
         tabMicrocopy: null,              // clear any stale cue on deliberate entry
+        // Surface the session's contents in the sidebar — other sessions' expand
+        // state is left untouched (never undo a user's explicit expand).
+        expandedSessions: { ...state.expandedSessions, [action.sessionId]: true },
       };
     }
 
@@ -289,18 +315,6 @@ export function sessionReducer(state: State, action: Action): State {
 
 // ---- Selectors ----
 
-// Compute which time bucket a session falls into based on last_solve_at vs caller's local now.
-export function getSessionBucket(lastSolveAt: string, now: Date = new Date()): BucketKey {
-  const d = new Date(lastSolveAt);
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const yesterdayStart = new Date(todayStart.getTime() - 86400000);
-  const weekStart = new Date(todayStart.getTime() - 6 * 86400000);
-  if (d >= todayStart) return 'today';
-  if (d >= yesterdayStart) return 'yesterday';
-  if (d >= weekStart) return 'week';
-  return 'older';
-}
-
 // Effective expansion: explicit override wins; default is collapsed.
 export function isSessionExpanded(state: State, sessionId: string): boolean {
   const explicit = state.expandedSessions[sessionId];
@@ -308,20 +322,19 @@ export function isSessionExpanded(state: State, sessionId: string): boolean {
   return false;
 }
 
-// Sessions grouped by bucket, each bucket sorted newest-first by last_solve_at.
-export function getBucketedSessions(state: State): Record<BucketKey, SessionMeta[]> {
-  const buckets: Record<BucketKey, SessionMeta[]> = {
-    today: [], yesterday: [], week: [], older: [],
+// Sessions split into "recent" (top N by last_accessed_at) and "earlier" (the rest),
+// both sorted newest-first by last_accessed_at.
+export function getRecencySections(
+  state: State,
+  recentCount: number = RECENT_SECTION_COUNT
+): { recent: SessionMeta[]; earlier: SessionMeta[] } {
+  const byAccess = (a: SessionMeta, b: SessionMeta) =>
+    new Date(b.last_accessed_at).getTime() - new Date(a.last_accessed_at).getTime();
+  const sorted = Object.values(state.sessionsById).sort(byAccess);
+  return {
+    recent: sorted.slice(0, recentCount),
+    earlier: sorted.slice(recentCount),
   };
-  for (const session of Object.values(state.sessionsById)) {
-    buckets[getSessionBucket(session.last_solve_at)].push(session);
-  }
-  const byTime = (a: SessionMeta, b: SessionMeta) =>
-    new Date(b.last_solve_at).getTime() - new Date(a.last_solve_at).getTime();
-  for (const key of Object.keys(buckets) as BucketKey[]) {
-    buckets[key].sort(byTime);
-  }
-  return buckets;
 }
 
 // Solves for a session, sorted newest-first.

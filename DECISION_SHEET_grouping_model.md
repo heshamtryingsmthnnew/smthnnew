@@ -89,6 +89,8 @@ When a user manually activates an old session, that activation **persists until 
 
 Activating a session by click shows the **empty composer with the notch showing the session name; arrows available to page its solves.** It does NOT auto-load the most recent solve. Rationale: activating a session is "I'm going to work *in* here," not "show me an old answer" — and not auto-firing `DISPLAY_SOLVE` avoids a wasted render/fetch on every activation. (Reopening a *specific solve* from within the session — via arrows or a future solve list — is the path to viewing old answers; activation alone is for working.)
 
+**Refinement (PHASE_5A_BRIEF_07_2):** "arrows available to page its solves" includes *entering* the session's solves from the empty composer — from the clean (no solve displayed) state, pressing either arrow loads the most-recent solve, after which normal relative cycling applies. This does not change the no-auto-load rule above: activation itself still never calls `DISPLAY_SOLVE`; only a subsequent, explicit arrow press does.
+
 ---
 
 ## 7. Revisit triggers (for the banked item)

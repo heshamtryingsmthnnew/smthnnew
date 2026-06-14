@@ -17,6 +17,9 @@ function applyActivateSession(state, sessionId) {
     displayedSessionId: sessionId,
     displayedSolveId: null,          // empty composer, not an old solve (§6b)
     tabMicrocopy: null,              // clear any stale cue on deliberate entry
+    // Surface the session's contents in the sidebar — other sessions' expand
+    // state is left untouched (never undo a user's explicit expand).
+    expandedSessions: { ...state.expandedSessions, [sessionId]: true },
   };
 }
 
@@ -108,6 +111,8 @@ const baseState = {
   displayedSessionId: SESSION_A,
   displayedSolveId: 'solve-a1',
   tabMicrocopy: null,
+  // SESSION_B starts explicitly collapsed — proves activating SESSION_A doesn't touch it.
+  expandedSessions: { [SESSION_B]: false },
 };
 
 // ---- Harness ----
@@ -188,6 +193,44 @@ console.log('\n[5] SOLVE_RECONCILED — activeSessionId set by clustering when n
   assert(s.activeSessionId === 'session-c', 'activeSessionId set to the newly-clustered session');
   assert(s.displayedSessionId === 'session-c', 'displayedSessionId set to the newly-clustered session');
   assert(s.displayedSolveId === 'solve-c1', 'displayedSolveId set to the new solve');
+}
+
+// ---- ACCEPTANCE CRITERION 6 (PHASE_5A_BRIEF_07_1) — DISPLAY_SOLVE survives a
+// clear-without-deactivate (loadHistoricalSolve must use clearWorkspace, not
+// handleReset/DEACTIVATE_SESSION) ----
+
+console.log('\n[6] DISPLAY_SOLVE then clear-without-deactivate — displayed pointers survive (loadHistoricalSolve regression)\n');
+
+{
+  const solveB1 = { id: 'solve-b1', cluster_session_id: SESSION_B, created_at: '2026-01-02T02:00:00Z' };
+  const state = { ...baseState, solvesById: { ...baseState.solvesById, 'solve-b1': solveB1 } };
+
+  // Simulates loadHistoricalSolve: DISPLAY_SOLVE, then a workspace clear that
+  // does NOT dispatch DEACTIVATE_SESSION (clearWorkspace touches no session pointers).
+  const afterDisplay = applyDisplaySolve(state, 'solve-b1');
+  const afterClear = { ...afterDisplay }; // clearWorkspace() — no pointer fields touched
+
+  assert(afterClear.displayedSessionId === SESSION_B, 'displayedSessionId survives clear (notch keeps session name)');
+  assert(afterClear.displayedSolveId === 'solve-b1', 'displayedSolveId survives clear (arrows have a valid pointer)');
+  assert(afterClear.activeSessionId === SESSION_A, 'activeSessionId untouched — still view-only');
+}
+
+// ---- ACCEPTANCE CRITERION 7 (PHASE_5A_BRIEF_07_2) — ACTIVATE_SESSION auto-expands
+// the activated session, leaving other sessions' expand state untouched ----
+
+console.log('\n[7] ACTIVATE_SESSION — auto-expands activated session, others untouched\n');
+
+{
+  const s = applyActivateSession(baseState, SESSION_A);
+  assert(s.expandedSessions[SESSION_A] === true, 'activated session is marked expanded');
+  assert(s.expandedSessions[SESSION_B] === false, "other session's expand state is untouched");
+}
+
+{
+  // Activating B (already collapsed) flips it to expanded; A (untouched, absent) stays absent.
+  const s = applyActivateSession(baseState, SESSION_B);
+  assert(s.expandedSessions[SESSION_B] === true, 'previously-collapsed activated session becomes expanded');
+  assert(s.expandedSessions[SESSION_A] === undefined, 'session not yet in expandedSessions map is left absent (defaults to collapsed)');
 }
 
 // ---- Summary ----

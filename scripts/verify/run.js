@@ -10,6 +10,7 @@ const tests = [
   'scripts/verify/sessionNotch.test.js',
   'scripts/verify/durableSessions.test.js',
   'scripts/verify/reopenedNames.test.js',
+  'scripts/verify/recencySidebar.test.js',
 ];
 
 let allPassed = true;
