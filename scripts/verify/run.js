@@ -11,6 +11,8 @@ const tests = [
   'scripts/verify/durableSessions.test.js',
   'scripts/verify/reopenedNames.test.js',
   'scripts/verify/recencySidebar.test.js',
+  'scripts/verify/persistVerification.test.js',
+  'scripts/verify/rehydrateVerification.test.js',
 ];
 
 let allPassed = true;

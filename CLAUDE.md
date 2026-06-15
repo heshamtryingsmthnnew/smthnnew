@@ -1685,6 +1685,33 @@ Backend (/backend)
     /history/get/:id revalidation all instrumented with their respective event kinds.
   - solveOne unchanged. Batch instrumentation lives at handler layer.
   - BUILD_VERSION: "v4.2.1-instrumented"
+  - /verify (PHASE_5A_BRIEF_08): now accepts solve_id, trigger ('auto'|'user'), and
+    artifact (the current/solve-time artifact) in the request body, plus owner
+    identity via Authorization: Bearer JWT or X-Session-Id (same pattern as
+    /sessions/:id/access). artifact.js exports applyAdvancedVerification(artifact,
+    { casResult, auditResult }) — the same badge/certainty/reason_code/method/
+    user_reason override logic previously duplicated client-side, now run
+    server-side on every /verify call (math CAS confirmed/discrepancy/unavailable;
+    physics audit → checked/cross_method_audit). Response now includes
+    artifact: <merged artifact> alongside cas/audit. When solve_id is present and
+    the requester owns that solve row, supabase.js persistVerificationResult()
+    fire-and-forget writes artifact, badge, verified_via ('auto_cas' | 'user_cas',
+    derived from trigger), last_revalidated_at, last_revalidated_build_version.
+    No solve_id, no owner match, or row not found → verdict/merged artifact still
+    returned (200), persistence silently skipped; owner-mismatch logs
+    verify.persist_skipped. /history/get/:id is unchanged but now returns the
+    persisted upgraded badge/artifact on reload — no frontend change needed there.
+  - /history/get/:id (Brief 08.1): canRevalidate now additionally requires
+    !data.verified_via — once a Tier 3 (CAS/audit) result has been persisted
+    for a solve, lazy Tier 1 revalidation is skipped entirely, even when
+    build_version is stale. Without this guard, the BUILD_VERSION bump in this
+    same brief (v4.9.3 -> v4.9.4) would mark every pre-existing verified solve
+    as stale on its next load and Tier 1 would overwrite artifact.verification
+    (and the badge) back to its solve-time value, clobbering the persisted
+    Tier 3 result. The isStale branch (last_revalidated_at/build_version
+    stamping) still runs for verified_via rows; only the artifact/badge
+    overwrite is skipped.
+  - BUILD_VERSION: "v4.9.4-rehydrate-verification"
 
 Frontend (/frontend/src/app/page.tsx)
   - Next.js + Tailwind + KaTeX + Framer Motion
@@ -1735,14 +1762,19 @@ Frontend (/frontend/src/app/page.tsx)
   - Advanced verification: auto-fires on first solve (hasSeenAdvancedVerification
     state). taste gate (3/month free), Pro upsell gate (href="#" placeholder).
     advancedVerifResult holds full Artifact. splitKind ('discrepancy' |
-    'confirmed' | null) drives in-box split layout:
+    'confirmed' | null), derived from `advancedVerifResult ?? artifact`
+    (Brief 08.1 — live result takes precedence, persisted artifact's
+    cas/audit verdict is the reload fallback), drives in-box split layout:
       confirmed → emerald header "✓ Confirmed", = symbol, emerald color
       discrepancy → amber header "⚠ Discrepancy Detected", ≠/! symbol
       null → simple one-line note ("External check unavailable...") below answer
     Split renders inside Final Answer box replacing centered BlockMath.
     Right column: direct JetBrains Mono rendering (Wolfram returns plaintext
-    not valid LaTeX). Null fallback: italic "Result unavailable" in zinc-500.
-    Column headers centered. user_reason hidden once advancedVerifResult set.
+    not valid LaTeX), sourced via (advancedVerifResult ?? artifact)?.cas/audit
+    (Brief 08.1) so a reloaded solve's Wolfram result/audit answer+method
+    render too. Null fallback: italic "Result unavailable" in zinc-500.
+    Column headers centered. user_reason hidden once advancedVerifResult set
+    OR splitKind !== null (Brief 08.1 — no doubling with the split on reload).
     Wedge animation: Path A (auto-fire) parks data in pendingAdvancedResult
     ref, runs ~2350ms choreography. Path B (manual) starts animation on click,
     polls for API response at 50ms. artifactRef prevents stale closure in
@@ -1779,9 +1811,10 @@ Frontend (/frontend/src/app/page.tsx)
   - Section layout: reordered to title → explanation → equation. Equation
     container: py-2 pl-4 border-l border-white/[0.06].
   - Overview: text-[14px] leading-6 font-medium text-zinc-200.
-  - wolframDisplay: computed from advancedVerifResult.cas.wolfram_result;
-    strips prefix up to and including last '=' for clean RHS display.
-    Applied to both static split and wedge paths via KaTeXBoundary.
+  - wolframDisplay: computed from (advancedVerifResult ?? artifact)?.cas?.wolfram_result
+    (Brief 08.1 — reload fallback); strips prefix up to and including last '='
+    for clean RHS display. Applied to both static split and wedge paths via
+    KaTeXBoundary.
   - Wedge two-column body: items-center (was items-start).
   - Sidebar: vertical stripe SVG data URI, 1px/12px, rgba(255,255,255,0.03).
     Grain opacity raised to 0.055. Amber focus accent removed entirely.
@@ -2111,6 +2144,99 @@ Phase 5a — Brief 07.2: arrow entry from clean state + activation auto-expand (
     untouched (now 23/23 for this file). Suite total: 75/75. tsc --noEmit clean.
   - BUILD_VERSION: "v4.9.2-arrow-entry"
 
+✅ Phase 5a — Brief 08: Persist Advanced Verification State ✅ COMPLETE
+  - Root cause fixed: Tier 3 (CAS/audit) badge upgrades were merged into the
+    artifact client-side only — never written back to the solves row, so
+    refresh/reload showed the stale solve-time badge from /history/get.
+  - backend/artifact.js: new export applyAdvancedVerification(artifact,
+    { casResult, auditResult }) — extracts the badge/certainty/reason_code/
+    method/user_reason override block previously inline in buildProblemArtifact
+    into a standalone function that operates on an already-built artifact.
+    Used by /verify to construct the authoritative merged artifact.
+  - backend/supabase.js: persistVerificationResult({ solveId, userId,
+    anonSessionId, artifact, verifiedVia, buildVersion }) replaces the unused
+    updateSolveVerification(). Fetches the solve row for an ownership check
+    (same user_id/anon_session_id pattern as /sessions/:id/access), then
+    updates artifact, badge, verified_via, last_revalidated_at,
+    last_revalidated_build_version. Returns { persisted: true } or
+    { persisted: false, reason: 'not_found'|'owner_mismatch'|'update_error' } —
+    never throws.
+  - backend/index.js /verify: reads solve_id, trigger ('auto'|'user'), artifact,
+    and owner identity (Authorization Bearer JWT or X-Session-Id) from the
+    request. Computes verifiedVia = trigger === 'auto' ? 'auto_cas' : 'user_cas'.
+    Both the math/CAS and physics/audit branches (including their early-return
+    skip paths) build mergedArtifact = applyAdvancedVerification(artifact,
+    { casResult }|{ auditResult }), fire-and-forget persist it via
+    persistVerificationResult when solveId + an identity are present, and return
+    { cas/audit: ..., artifact: mergedArtifact }. Persistence is owner-gated but
+    the verdict/merged artifact is always returned (200) — only the write is
+    skipped on owner mismatch (logs verify.persist_skipped) or missing solve_id.
+  - frontend/src/app/page.tsx: both /verify call sites (doSolve's auto-fire and
+    runAdvancedVerification's manual trigger) now send solve_id (res.data.solve_id
+    for auto-fire; sState.displayedSolveId for manual), trigger ('auto'|'user'),
+    artifact (the current artifact), and the same X-Session-Id/Authorization
+    headers /solve already sends. mergedArtifact is sourced from
+    verifyRes.data.artifact (server is authoritative); the old client-side
+    badge-override object literal is kept only as a fallback if artifact is null.
+  - backend/eventKinds.js: registered verify.persist_skipped — "Advanced
+    verification result not persisted — solve_id owner mismatch or row not found".
+  - backend/migrations/004_verified_via.sql: ALTER TABLE public.solves ADD COLUMN
+    IF NOT EXISTS verified_via text DEFAULT NULL (additive, nullable, no backfill).
+    Values: 'user_cas' | 'auto_cas' | 'auto_tier1' (reserved) | null.
+  - scripts/verify/persistVerification.test.js: 30 assertions — math CAS
+    confirmed/discrepancy/unavailable merges, physics audit consistent/
+    inconsistent merges, null-artifact/no-result passthrough, and the
+    persistVerificationResult ownership gate (persisted / owner_mismatch /
+    not_found), mirrored in-memory. Wired into scripts/verify/run.js (105/105
+    pass). tsc --noEmit clean.
+  - Primary repro: solve → first-solve CAS auto-fire upgrades badge to
+    "Verified" → refresh page → /history/get returns the persisted "verified"
+    badge and artifact, no regression to "checked".
+  - BUILD_VERSION: "v4.9.3-persist-verification"
+
+✅ Phase 5a — Brief 08.1: Rehydrate Verified State on Reload ✅ COMPLETE
+  - Root cause: display derived from transient live-solve state
+    (advancedVerifResult, wedgePhase), which is always null/idle on reload —
+    even though Brief 08 already persisted a fully-merged artifact
+    (verification.badge/cas/audit all correct) to the solve row.
+    applyAdvancedVerification was confirmed (by reading artifact.js) to
+    already write the upgraded badge/certainty/reason_code/method/user_reason
+    AND cas/audit/cost_meta onto the merged artifact — no change needed there.
+  - backend/index.js /history/get/:id: canRevalidate gains `&& !data.verified_via`.
+    Once Tier 3 has spoken for a solve (verified_via set), lazy Tier 1
+    revalidation never re-runs verifyMathAnswer or touches artifact/badge —
+    only the isStale last_revalidated_at/build_version stamping still applies.
+    Without this, this brief's own BUILD_VERSION bump would make every
+    previously-verified solve "stale" on next load and Tier 1 would clobber
+    the persisted verified badge back to checked.
+  - frontend/src/app/page.tsx splitKind: rewritten to
+    `const source = advancedVerifResult ?? artifact ?? null` — live result
+    (just-ran wedge) takes precedence; on reload (advancedVerifResult null),
+    falls back to artifact.cas.verdict (math) / artifact.audit.verdict
+    (physics) to render the same confirmed/discrepancy split from the
+    persisted artifact.
+  - wolframDisplay: `(advancedVerifResult ?? artifact)?.cas?.wolfram_result`
+    (was advancedVerifResult-only) — right-column Wolfram result rehydrates
+    on reload.
+  - Static split's physics right column: audit_answer/method read via the
+    same `(advancedVerifResult ?? artifact)?.audit?.*` fallback, so a
+    reloaded physics discrepancy/confirmed split shows the audited answer
+    and method.
+  - user_reason visibility: added `splitKind === null` to the condition —
+    the standalone one-line reason no longer doubles up with the split's
+    own confirmed/discrepancy text on reload (it was already suppressed
+    live via !advancedVerifResult).
+  - scripts/verify/rehydrateVerification.test.js: 8 assertions mirroring the
+    splitKind IIFE — reload-from-artifact (confirmed/discrepancy, math +
+    physics), live-state precedence over a stale persisted artifact, no-verdict
+    -> null (checked-with-no-CAS regression), and advancedVerifLoading
+    short-circuit. Wired into scripts/verify/run.js (113/113 pass).
+    tsc --noEmit clean.
+  - Primary repro: solve -> auto-fire confirms -> split renders, badge
+    verified -> reload -> split STILL renders (two-column, Wolfram result in
+    right column), badge STILL verified, no duplicated user_reason line.
+  - BUILD_VERSION: "v4.9.4-rehydrate-verification"
+
 Phase 5 — Batch Solve (new)
   - backend: solveOne(rawInput, mode) standalone async function — full solve
     path (prompts, model call, JSON parse, verification, artifact build).
@@ -2342,6 +2468,27 @@ Phase 4 — History + Library + Auth (new)
     Recent/Earlier sections) sorts and reorders by `last_accessed_at`, never
     `last_solve_at`. Arrow-paging (`TAB_NAV_SOLVE`/`handleTabNav`) is
     deliberately NOT an access — it never writes either timestamp.
+15. Verification provenance is server-owned (v4.9.3): the server that computes
+    a Tier 3 (CAS/audit) verdict is also the only writer of the upgraded
+    badge/artifact. `/verify`'s `applyAdvancedVerification()` constructs the
+    merged artifact and `persistVerificationResult()` writes it back to the
+    solve row (owner-gated, fire-and-forget) before the response returns. The
+    client never asserts a badge into storage — it only displays
+    `response.artifact`, which is the same shape `/history/get` will return on
+    reload. `verified_via` (`'auto_cas'` | `'user_cas'`, derived from the
+    `trigger` field the client sends) records how the *current* badge was
+    reached, distinct from the original solve-time `badge`/`original_badge`.
+16. Persisted verification state must be self-sufficient (v4.9.4): once a
+    Tier 3 result is written to `solves.artifact` (Principle 15), every
+    display element it drives — badge, certainty, the confirmed/discrepancy
+    split, the Wolfram/audit result column, `user_reason` — must be
+    reconstructable from that artifact alone. Display code reads
+    `liveState ?? artifact`, never `liveState` alone, so reload renders
+    identically to the live just-verified state. The corollary on the read
+    path: once `verified_via` is set, lazy Tier 1 revalidation
+    (`/history/get/:id`) must skip the artifact/badge overwrite entirely —
+    Tier 1 is a "no Tier 3 result yet" path only, and must never downgrade a
+    Tier 3 result back to a Tier 1 one just because `build_version` changed.
 
 ---
 ## 12. Library & History (Locked)
@@ -2595,7 +2742,9 @@ Never blocks the caller. Throws only on vocabulary violation.
 Defined in `backend/eventKinds.js`. Runtime-enforced — unknown kinds throw.
 Current kinds:
 - Solve: solve.success, solve.model_parse_fail, solve.verify_fail, solve.exception
-- Verify: verify.cas_timeout, verify.cas_skipped, verify.compare_unavailable, audit.parse_fail
+- Verify: verify.cas_timeout, verify.cas_skipped, verify.compare_unavailable, audit.parse_fail,
+  verify.persist_skipped ✅ instrumented (POST /verify — advanced verification result not
+  persisted to the solve row: solve_id owner mismatch. Logged with severity 'info'.)
 - Extract: extract.no_problems_found, extract.unsupported_mimetype, extract.exception
 - Batch: batch.problem_failed, batch.extract_failed
 - Auth/history: auth.merge_failed, history.revalidation_failed

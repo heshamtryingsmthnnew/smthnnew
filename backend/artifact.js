@@ -571,6 +571,88 @@ const certainty = mapVerificationToCertainty(
   };
 }
 
+// Applies a Tier 3 (CAS/audit) result on top of an existing artifact, producing the
+// authoritative upgraded artifact: badge/certainty/reason_code/method/user_reason
+// overrides for confirmed/discrepancy (math) or audit-checked (physics), plus the
+// cas/audit/cost_meta fields. Mirrors the override block in buildProblemArtifact —
+// used by /verify, which runs CAS/audit after the artifact already exists.
+function applyAdvancedVerification(artifact, { casResult = null, auditResult = null } = {}) {
+  if (!artifact) return artifact;
+
+  const mode = artifact.mode;
+  const baseVerification = artifact.verification || {};
+
+  let finalBadge = baseVerification.badge;
+  let finalCertainty = baseVerification.certainty;
+  let finalReasonCode = baseVerification.reason_code;
+  let finalMethod = baseVerification.method;
+  let finalUserReason = baseVerification.user_reason;
+
+  if (mode === 'math' && casResult && casResult.used) {
+    if (casResult.verdict === 'confirmed') {
+      finalBadge = 'verified';
+      finalCertainty = 'confirmed';
+      finalReasonCode = null;
+      finalMethod = 'wolfram_cas';
+      finalUserReason = 'Confirmed by Wolfram Alpha.';
+    } else if (casResult.verdict === 'discrepancy') {
+      finalBadge = 'discrepancy_detected';
+      finalCertainty = 'none';
+      finalReasonCode = 'VALIDATION_FAILED';
+      finalMethod = 'wolfram_cas';
+      finalUserReason = 'Wolfram Alpha returned a different result — review recommended.';
+    }
+    // verdict === 'unavailable': keep Tier 1 badge/reason unchanged
+  }
+
+  if (mode === 'physics' && auditResult && auditResult.used) {
+    finalBadge = 'checked';
+    finalCertainty = 'low';
+    finalReasonCode = null;
+    finalMethod = 'cross_method_audit';
+    finalUserReason = auditResult.agrees
+      ? 'Audited via alternative method — results consistent.'
+      : 'Alternative method returned a different result — review recommended.';
+  }
+
+  return {
+    ...artifact,
+    verification: {
+      ...baseVerification,
+      badge: finalBadge,
+      certainty: finalCertainty,
+      reason_code: finalReasonCode,
+      method: finalMethod,
+      user_reason: finalUserReason,
+    },
+    cas: casResult
+      ? {
+          verdict: casResult.verdict,
+          wolfram_result: casResult.wolfram_result || null,
+          expression_checked: casResult.expression_checked || null,
+          used: true,
+        }
+      : (artifact.cas || { verdict: null, wolfram_result: null, expression_checked: null, used: false }),
+    audit: auditResult
+      ? {
+          verdict: auditResult.agrees === true ? 'consistent' : auditResult.agrees === false ? 'inconsistent' : null,
+          audit_answer: auditResult.audit_answer || null,
+          method: auditResult.method || null,
+          confidence: auditResult.confidence || null,
+          note: auditResult.note || null,
+          dimensional: auditResult.dimensional || { units_present: false, units_consistent: null },
+          used: true,
+        }
+      : (artifact.audit || { verdict: null, audit_answer: null, method: null, confidence: null, note: null, dimensional: null, used: false }),
+    cost_meta: {
+      ...(artifact.cost_meta || {}),
+      cas_used: casResult !== null ? true : !!(artifact.cost_meta?.cas_used),
+      audit_used: auditResult !== null ? true : !!(artifact.cost_meta?.audit_used),
+    },
+  };
+}
+
 module.exports = {
   buildProblemArtifact,
+  applyAdvancedVerification,
 };

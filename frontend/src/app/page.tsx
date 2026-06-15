@@ -1056,11 +1056,14 @@ export default function Home() {
           question: solveArtifact.original_input,
           structured_solution: solveArtifact.solution,
           correlation_id: res.data.correlation_id || null,
+          solve_id: solveId,
+          trigger: 'auto',
+          artifact: solveArtifact,
         };
 
-        axios.post(`${API_URL}/verify`, verifyPayload).then((verifyRes) => {
+        axios.post(`${API_URL}/verify`, verifyPayload, { headers: authHeaders }).then((verifyRes) => {
           const verifyData = verifyRes.data;
-          const mergedArtifact: Artifact = {
+          const mergedArtifact: Artifact = verifyData.artifact || {
             ...solveArtifact,
             cas: verifyData.cas || null,
             audit: verifyData.audit || null,
@@ -1184,6 +1187,13 @@ export default function Home() {
     if (!artifact || loading) return;
     setAdvancedVerifLoading(true);
     try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const authHeaders: Record<string, string> = {
+        'X-Session-Id': getSessionId(),
+        ...(sessionData.session?.access_token
+          ? { Authorization: `Bearer ${sessionData.session.access_token}` }
+          : {}),
+      };
       const res = await axios.post(`${API_URL}/verify`, {
         mode: artifact.mode,
         wolfram_query: artifact.solution?.wolfram_query || null,
@@ -1191,9 +1201,12 @@ export default function Home() {
         question: artifact.original_input,
         structured_solution: artifact.solution,
         correlation_id: currentCorrelationId,
-      });
+        solve_id: sState.displayedSolveId,
+        trigger: 'user',
+        artifact,
+      }, { headers: authHeaders });
       const verifyData = res.data;
-      const mergedArtifact: Artifact = {
+      const mergedArtifact: Artifact = verifyData.artifact || {
         ...artifact,
         cas: verifyData.cas || null,
         audit: verifyData.audit || null,
@@ -1339,14 +1352,18 @@ export default function Home() {
   }
 
   const splitKind: 'discrepancy' | 'confirmed' | null = (() => {
-    if (!advancedVerifResult || advancedVerifLoading) return null;
+    if (advancedVerifLoading) return null;
+    // Live result (just ran) takes precedence; else fall back to the persisted
+    // artifact so a reloaded verified/discrepancy solve renders the split too.
+    const source = advancedVerifResult ?? artifact ?? null;
+    if (!source) return null;
     if (artifact?.mode === 'math') {
-      const v = advancedVerifResult.cas?.verdict;
+      const v = source.cas?.verdict;
       if (v === 'discrepancy') return 'discrepancy';
       if (v === 'confirmed') return 'confirmed';
     }
     if (artifact?.mode === 'physics') {
-      const v = advancedVerifResult.audit?.verdict;
+      const v = source.audit?.verdict;
       if (v === 'inconsistent') return 'discrepancy';
       if (v === 'consistent') return 'confirmed';
     }
@@ -1359,7 +1376,7 @@ export default function Home() {
   const shouldGhost = wedgePhase === 'done' && splitKind !== null;
 
   const wolframDisplay = (() => {
-    const raw = advancedVerifResult?.cas?.wolfram_result || '';
+    const raw = (advancedVerifResult ?? artifact)?.cas?.wolfram_result || '';
     if (!raw) return '';
     let display = raw.includes('=') ? (raw.split('=').pop()?.trim() || raw) : raw;
     // Wolfram uses log() to mean natural log; translate for display consistency
@@ -2069,13 +2086,13 @@ export default function Home() {
                               }
                             </KaTeXBoundary>
                           ) : (
-                            advancedVerifResult?.audit?.audit_answer ? (
+                            (advancedVerifResult ?? artifact)?.audit?.audit_answer ? (
                               <>
                                 <span className={`${jetbrainsMono.className} text-sm text-zinc-300`}>
-                                  {advancedVerifResult.audit.audit_answer}
+                                  {(advancedVerifResult ?? artifact)?.audit?.audit_answer}
                                 </span>
-                                {advancedVerifResult.audit.method && (
-                                  <div className="mt-2 text-xs text-zinc-500">{advancedVerifResult.audit.method}</div>
+                                {(advancedVerifResult ?? artifact)?.audit?.method && (
+                                  <div className="mt-2 text-xs text-zinc-500">{(advancedVerifResult ?? artifact)?.audit?.method}</div>
                                 )}
                               </>
                             ) : (
@@ -2276,7 +2293,7 @@ export default function Home() {
                 )}
 
                 {/* One-line verification summary — hidden once advanced verification runs or while one is in flight */}
-                {artifact.verification.user_reason && !advancedVerifResult && !wedgeActive && (
+                {artifact.verification.user_reason && !advancedVerifResult && splitKind === null && !wedgeActive && (
                   <div className="mt-3 text-sm leading-6 text-zinc-300">
                     {artifact.verification.user_reason}
                   </div>

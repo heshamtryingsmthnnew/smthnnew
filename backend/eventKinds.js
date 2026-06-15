@@ -17,6 +17,7 @@ const EVENT_KINDS = Object.freeze({
   'verify.cas_skipped':         'CAS skipped (null wolfram_query or non-CAS-eligible kind)',
   'verify.compare_unavailable': 'compareWithWolfram returned unavailable (both numeric and model tiers fell through)',
   'audit.parse_fail':           'Physics audit returned unparseable output',
+  'verify.persist_skipped':     'Advanced verification result not persisted — solve_id owner mismatch or row not found',
 
   // Extract path
   'extract.no_problems_found':  'Vision returned empty array',

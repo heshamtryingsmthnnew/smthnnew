@@ -241,12 +241,37 @@ async function checkCrossKindSignal({ clusterSessionId, logEvent, artifact, user
   }
 }
 
-async function updateSolveVerification({ solveId, artifact }) {
+// Persists a /verify-computed artifact back to its solve row, gated on ownership.
+// Returns { persisted: true } on success, or { persisted: false, reason } when there's
+// no row to write (not_found), the requester doesn't own it (owner_mismatch), or the
+// update itself failed (update_error). Never throws — callers treat this as fire-and-forget.
+async function persistVerificationResult({ solveId, userId, anonSessionId, artifact, verifiedVia, buildVersion }) {
+  const { data: row, error: fetchErr } = await supabase
+    .from('solves')
+    .select('id, user_id, anon_session_id')
+    .eq('id', solveId)
+    .single();
+
+  if (fetchErr || !row) return { persisted: false, reason: 'not_found' };
+
+  const ownerOk = userId
+    ? row.user_id === userId
+    : row.anon_session_id === anonSessionId;
+
+  if (!ownerOk) return { persisted: false, reason: 'owner_mismatch' };
+
   const ver = artifact?.verification || {};
-  await supabase.from('solves').update({
+  const { error: updateErr } = await supabase.from('solves').update({
     artifact,
     badge: ver.badge || 'not_verified',
+    verified_via: verifiedVia,
+    last_revalidated_at: new Date().toISOString(),
+    last_revalidated_build_version: buildVersion,
   }).eq('id', solveId);
+
+  if (updateErr) return { persisted: false, reason: 'update_error', error: updateErr.message };
+
+  return { persisted: true };
 }
 
 // Decode JWT payload locally — avoids a network round-trip to Supabase auth on every request.
@@ -265,7 +290,7 @@ function getUserFromToken(token) {
 module.exports = {
   supabase,
   insertSolve,
-  updateSolveVerification,
+  persistVerificationResult,
   getUserFromToken,
   recomputeSessionName,
   kindDisplayLabel,

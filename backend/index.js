@@ -4,11 +4,11 @@ const cors = require('cors');
 const multer = require('multer');
 const Anthropic = require('@anthropic-ai/sdk');
 const { create, all } = require('mathjs');
-const { buildProblemArtifact } = require('./artifact');
+const { buildProblemArtifact, applyAdvancedVerification } = require('./artifact');
 const { queryWolfram, compareWithWolfram, inferKindFromQuery } = require('./wolfram');
 const { logCasEvent } = require('./casLogger');
 const { runPhysicsAudit } = require('./physicsAudit');
-const { insertSolve, updateSolveVerification, getUserFromToken, supabase, recomputeSessionName } = require('./supabase');
+const { insertSolve, persistVerificationResult, getUserFromToken, supabase, recomputeSessionName } = require('./supabase');
 const { logEvent, newCorrelationId } = require('./eventLog');
 
 const upload = multer({
@@ -34,7 +34,7 @@ const batchUpload = multer({
   },
 });
 
-const BUILD_VERSION = "v4.9.2-arrow-entry";
+const BUILD_VERSION = "v4.9.4-rehydrate-verification";
 const WOLFRAM_APP_ID = process.env.WOLFRAM_APP_ID;
 const SOLUTION_MODEL = process.env.SOLUTION_MODEL || 'claude-sonnet-4-5';
 
@@ -2186,10 +2186,48 @@ Mode: physics`;
 });
 
 // ---- /verify — CAS (math) or audit (physics) decoupled from /solve ----
+// Also constructs the authoritative upgraded artifact (badge/cas/audit merge) and,
+// when solve_id + a matching owner are present, persists it back to the solve row —
+// see PHASE_5A_BRIEF_08 (persist advanced verification state across reload).
 app.post('/verify', async (req, res) => {
-  const { mode, wolfram_query, final_answer_latex, question, structured_solution, correlation_id } = req.body;
+  const { mode, wolfram_query, final_answer_latex, question, structured_solution, correlation_id, solve_id, trigger, artifact } = req.body;
   const correlationId = correlation_id || null;
   const safeMode = mode === 'physics' ? 'physics' : 'math';
+  const solveId = solve_id || null;
+  const verifiedVia = trigger === 'auto' ? 'auto_cas' : 'user_cas';
+
+  // Owner identity — same pattern as /sessions/:id/access. Used only to gate the
+  // persistence write below; the verdict itself is computed and returned regardless.
+  const authHeader = req.headers['authorization'] || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const user = token ? getUserFromToken(token) : null;
+  const anonSessionId = req.headers['x-session-id'] || null;
+
+  const persist = (mergedArtifact) => {
+    if (!solveId || !mergedArtifact || (!user && !anonSessionId)) return;
+    persistVerificationResult({
+      solveId,
+      userId: user?.id || null,
+      anonSessionId,
+      artifact: mergedArtifact,
+      verifiedVia,
+      buildVersion: BUILD_VERSION,
+    }).then((result) => {
+      if (!result.persisted && result.reason === 'owner_mismatch') {
+        logEvent({
+          kind: 'verify.persist_skipped',
+          severity: 'info',
+          correlationId,
+          userId: user?.id || null,
+          buildVersion: BUILD_VERSION,
+          payload: { solve_id: solveId, reason: result.reason },
+          message: 'Verification persistence skipped: owner mismatch',
+        });
+      }
+    }).catch((err) => {
+      console.error('[/verify] persist error:', err.message);
+    });
+  };
 
   try {
     if (safeMode === 'math') {
@@ -2202,9 +2240,10 @@ app.post('/verify', async (req, res) => {
           payload: { has_query: !!wolfram_query, has_answer: !!final_answer_latex },
           message: 'CAS skipped: null wolfram_query or missing final_answer_latex',
         });
-        return res.json({
-          cas: { verdict: 'unavailable', wolfram_result: null, expression_checked: null, used: true }
-        });
+        const casResult = { verdict: 'unavailable', wolfram_result: null, expression_checked: null, used: true };
+        const mergedArtifact = artifact ? applyAdvancedVerification(artifact, { casResult }) : null;
+        persist(mergedArtifact);
+        return res.json({ cas: casResult, artifact: mergedArtifact });
       }
 
       const wolframKind = inferKindFromQuery(wolfram_query);
@@ -2263,14 +2302,17 @@ app.post('/verify', async (req, res) => {
         verdict,
       });
 
-      return res.json({ cas: casResult });
+      const mergedArtifact = artifact ? applyAdvancedVerification(artifact, { casResult }) : null;
+      persist(mergedArtifact);
+      return res.json({ cas: casResult, artifact: mergedArtifact });
 
     } else {
       if (!question || !structured_solution) {
-        return res.json({
-          audit: { agrees: false, audit_answer: null, method: null,
-                   confidence: 'low', note: null, dimensional: false, used: true }
-        });
+        const auditResult = { agrees: false, audit_answer: null, method: null,
+                               confidence: 'low', note: null, dimensional: false, used: true };
+        const mergedArtifact = artifact ? applyAdvancedVerification(artifact, { auditResult }) : null;
+        persist(mergedArtifact);
+        return res.json({ audit: auditResult, artifact: mergedArtifact });
       }
 
       console.log('[/verify] Running physics audit...');
@@ -2285,7 +2327,10 @@ app.post('/verify', async (req, res) => {
           message: 'Physics audit returned unparseable output or internal error',
         });
       }
-      return res.json({ audit: { ...auditRaw, used: true } });
+      const auditResult = { ...auditRaw, used: true };
+      const mergedArtifact = artifact ? applyAdvancedVerification(artifact, { auditResult }) : null;
+      persist(mergedArtifact);
+      return res.json({ audit: auditResult, artifact: mergedArtifact });
     }
 
   } catch (err) {
@@ -2302,7 +2347,7 @@ app.post('/verify', async (req, res) => {
       ? { cas: { verdict: 'unavailable', wolfram_result: null, expression_checked: null, used: true } }
       : { audit: { agrees: false, audit_answer: null, method: null,
                    confidence: 'low', note: null, dimensional: false, used: true } };
-    return res.json(fallback);
+    return res.json({ ...fallback, artifact: null });
   }
 });
 
@@ -2617,10 +2662,14 @@ app.get('/history/get/:id', async (req, res) => {
     let revalidated = false;
     let badgeChanged = false;
 
-    // Lazy Tier 1 revalidation — only for math, only if build_version is stale
+    // Lazy Tier 1 revalidation — only for math, only if build_version is stale.
+    // Skipped entirely when verified_via is set: a Tier 3 (CAS/audit) result has
+    // already spoken for this solve, and Tier 1 must never downgrade/clobber it
+    // (the persisted artifact, including verification.badge/cas/audit, is
+    // self-sufficient and authoritative once Tier 3 has run).
     const isStale = data.build_version !== BUILD_VERSION;
     const npType = artifact?.normalized_payload?.type;
-    const canRevalidate = data.mode === 'math' && npType && npType !== 'unknown' && npType !== null;
+    const canRevalidate = data.mode === 'math' && npType && npType !== 'unknown' && npType !== null && !data.verified_via;
 
     if (isStale && canRevalidate) {
       try {
