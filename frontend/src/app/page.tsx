@@ -119,14 +119,6 @@ type BatchSummary = {
 
 type BatchModalStage = 'idle' | 'input' | 'review' | 'processing' | 'complete';
 
-function relativeTime(dateStr: string): string {
-  const diff = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
-  if (diff < 60) return 'just now';
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 172800) return 'yesterday';
-  return `${Math.floor(diff / 86400)} days ago`;
-}
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 // Dev flag — enables batch UI for local testing. Unset in production until Phase 6 wires real Pro flag.
@@ -485,7 +477,7 @@ export default function Home() {
   const [batchExpandedIndex, setBatchExpandedIndex] = useState<number | null>(null);
   const [showBatchResults, setShowBatchResults] = useState(false);
   const [batchIsDraggingOver, setBatchIsDraggingOver] = useState(false);
-  const sidebarWidth = sidebarOpen ? 240 : 56;
+  const sidebarWidth = sidebarOpen ? 280 : 56;
   const contentOffset = sidebarWidth / 2;
 
   const examples = mode === 'math' ? MATH_EXAMPLES : PHYSICS_EXAMPLES;
@@ -538,6 +530,11 @@ export default function Home() {
   // Deliberate activation is also an "access" — bumps last_accessed_at both
   // optimistically (sidebar reorder) and server-side via POST /sessions/:id/access.
   // Arrow paging (handleTabNav) must NOT call this.
+  const handleNewSession = useCallback(() => {
+    clearWorkspace();
+    dispatch({ type: 'START_NEW_SESSION' });
+  }, [clearWorkspace, dispatch]);
+
   const handleActivateSession = useCallback((sessionId: string) => {
     clearWorkspace();
     dispatch({ type: 'ACTIVATE_SESSION', sessionId });
@@ -991,7 +988,7 @@ export default function Home() {
           ? { Authorization: `Bearer ${sessionData.session.access_token}` }
           : {}),
       };
-      const res = await axios.post(`${API_URL}/solve`, { question, mode, active_session_id: sState.activeSessionId }, { headers: authHeaders });
+      const res = await axios.post(`${API_URL}/solve`, { question, mode, active_session_id: sState.activeSessionId, force_new: sState.pendingNewSession || false }, { headers: authHeaders });
 
       // Clear scheduled stage timers
       solveTimersRef.current.forEach(clearTimeout);
@@ -1370,10 +1367,12 @@ export default function Home() {
     return null;
   })();
 
-  const displayedSuggestions = artifact?.suggestions ?? [];
+  // Filter out advanced-verification action — the toolbar button is the sole entry point.
+  const displayedSuggestions = (artifact?.suggestions ?? []).filter(
+    (s) => s.action !== 'RUN_ADVANCED_VERIFICATION'
+  );
 
   const wedgeActive = wedgePhase !== 'idle' && !!artifact;
-  const shouldGhost = wedgePhase === 'done' && splitKind !== null;
 
   const wolframDisplay = (() => {
     const raw = (advancedVerifResult ?? artifact)?.cas?.wolfram_result || '';
@@ -1405,9 +1404,10 @@ export default function Home() {
     const isSessionOpen = isSessionExpanded(sState, session.id);
     const pendingForSession = pendingSolvesArr.filter(p => p.optimisticSessionId === session.id);
     const isRenaming = renamingSessionId === session.id;
+
     return (
       <div key={session.id}>
-        {/* Session header row */}
+        {/* Session header row — same appearance open or closed */}
         <div className={`group relative flex items-center px-3 py-1.5 transition-colors hover:bg-white/[0.03] ${sState.activeSessionId === session.id ? 'bg-white/[0.04]' : ''}`}>
           {/* Expand/collapse chevron */}
           <button
@@ -1464,14 +1464,14 @@ export default function Home() {
                 className="w-full bg-transparent text-[13px] text-zinc-200 outline-none"
               />
             ) : (
-              <span className="block truncate text-[13px] text-zinc-300">
+              <span className="block truncate text-[13.5px] font-medium text-zinc-100">
                 {session.name || 'Unnamed session'}
               </span>
             )}
           </button>
           {/* Solve count badge */}
           {!isRenaming && (
-            <span className="ml-1 flex-shrink-0 text-[11px] text-zinc-600">{session.solve_count}</span>
+            <span className="ml-1 flex-shrink-0 text-[10px] font-normal text-zinc-600">{session.solve_count}</span>
           )}
           {/* Pencil rename button — revealed on row hover */}
           {!isRenaming && (
@@ -1493,17 +1493,17 @@ export default function Home() {
           )}
         </div>
 
-        {/* Solve rows under session */}
+        {/* Solve rows — modestly indented right of header, no guide line */}
         {isSessionOpen && (
-          <div>
+          <div className="pl-5 mt-1">
             {/* Pending solves for this session */}
             {pendingForSession.map(pending => (
-              <div key={pending.nonce} className="flex items-center gap-2 py-1.5 pl-6 pr-3 opacity-50">
-                <div className="h-[6px] w-[6px] flex-shrink-0 animate-pulse rounded-full bg-zinc-500" />
+              <div key={pending.nonce} className="flex items-center gap-3 py-1.5 pr-3 opacity-50">
+                <div className="h-[5px] w-[5px] flex-shrink-0 animate-pulse rounded-full bg-zinc-500" />
                 <span className="truncate text-[13px] italic text-zinc-500">solving…</span>
               </div>
             ))}
-            {/* Real solve rows */}
+            {/* Real solve rows — all shown, inset rounded active highlight */}
             {sessionSolves.map(solve => {
               const isActiveSolve = sState.displayedSolveId === solve.id;
               return (
@@ -1511,13 +1511,10 @@ export default function Home() {
                   key={solve.id}
                   type="button"
                   onClick={(e) => { e.stopPropagation(); loadHistoricalSolve(solve.id); }}
-                  className={`flex w-full items-start gap-2 py-1.5 pl-6 pr-3 text-left transition-colors ${isActiveSolve ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]'}`}
+                  className={`flex w-full items-center gap-3 rounded-[5px] py-1.5 pr-3 text-left transition-colors ${isActiveSolve ? 'bg-white/[0.03] text-zinc-200' : 'hover:bg-white/[0.02] text-zinc-400'}`}
                 >
-                  <span className={`mt-[5px] h-[6px] w-[6px] flex-shrink-0 rounded-full ${badgeDotColor(solve.badge)}`} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] text-zinc-300">{solve.raw_input_preview}</p>
-                    <p className="text-[11px] text-zinc-600">{relativeTime(solve.created_at)}</p>
-                  </div>
+                  <span className={`h-[5px] w-[5px] flex-shrink-0 rounded-full ${badgeDotColor(solve.badge)}`} />
+                  <p className="min-w-0 flex-1 truncate text-[13px]">{solve.raw_input_preview}</p>
                 </button>
               );
             })}
@@ -1558,7 +1555,7 @@ export default function Home() {
 
       {/* Left Panel */}
       <aside
-        className={`fixed left-0 top-0 z-30 flex h-screen flex-col overflow-hidden border-r border-white/[0.08] bg-zinc-950 transition-all duration-200 ${sidebarOpen ? 'w-60' : 'w-14'} ${sidebarCollapsed && sidebarPeeking ? 'cursor-pointer' : ''}`}
+        className={`fixed left-0 top-0 z-30 flex h-screen flex-col overflow-hidden border-r border-white/[0.08] bg-zinc-950 transition-all duration-200 ${sidebarOpen ? 'w-[280px]' : 'w-14'} ${sidebarCollapsed && sidebarPeeking ? 'cursor-pointer' : ''}`}
         style={{ padding: sidebarOpen ? '20px' : '20px 0' }}
         onMouseEnter={() => { if (sidebarCollapsed) setSidebarPeeking(true); }}
         onMouseLeave={() => { if (sidebarCollapsed) setSidebarPeeking(false); }}
@@ -1611,6 +1608,18 @@ export default function Home() {
               <polyline points="9 22 9 12 15 12 15 22" />
             </svg>
             {sidebarOpen && <span>Home</span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); handleNewSession(); }}
+            className={`flex w-full items-center rounded-md py-2 text-[14px] text-zinc-300 transition-colors hover:bg-white/[0.03] hover:text-zinc-100 ${sidebarOpen ? 'gap-3 px-3' : 'justify-center px-0'}`}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            {sidebarOpen && <span>New session</span>}
           </button>
 
           {BATCH_UI_ENABLED && (
@@ -1715,7 +1724,9 @@ export default function Home() {
                 {recent.length > 0 && (
                   <div className="mb-1">
                     <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-600">Recent</div>
-                    {recent.map(renderSessionRow)}
+                    <div className="space-y-3">
+                      {recent.map(renderSessionRow)}
+                    </div>
                   </div>
                 )}
 
@@ -1725,7 +1736,9 @@ export default function Home() {
                     <div className="mx-3 my-2 border-t border-white/[0.05]" />
                     <div className="mb-1">
                       <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-600">Earlier</div>
-                      {earlier.map(renderSessionRow)}
+                      <div className="space-y-3">
+                        {earlier.map(renderSessionRow)}
+                      </div>
                     </div>
                   </>
                 )}
@@ -2057,54 +2070,66 @@ export default function Home() {
                       <div className={`mt-4 mb-3 rounded-[8px] px-4 py-2 text-[10px] font-medium uppercase tracking-[0.16em] ${splitKind === 'confirmed' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-amber-500/10 text-amber-400'}`}>
                         {splitKind === 'confirmed' ? '✓ Confirmed' : '⚠ Discrepancy Detected'}
                       </div>
-                      {/* Two-column comparison */}
-                      <div className={`relative flex items-center ${shouldGhost ? 'border-b border-white/[0.06] pb-3' : ''}`}>
-                        <div className="flex min-h-[140px] flex-1 flex-col items-center justify-center px-5 py-4 text-center">
+                      {/* Two-column comparison — always framed when a split is showing */}
+                      <div className={`relative flex items-center ${splitKind !== null ? 'border-b border-white/[0.06] pb-3' : ''}`}>
+                        {/* LEFT column */}
+                        <div className="flex min-h-[140px] w-1/2 flex-col items-center justify-center pr-4 text-center">
                           <div className="mb-2 text-[10px] uppercase tracking-[0.16em] text-zinc-500">Primary solution</div>
-                          <div className="[&_.katex]:text-[1.1em]">
+                          <div className="overflow-x-auto [&_.katex]:text-[1.1em]">
                             <BlockMath math={artifact.solution.final_answer_latex} />
                           </div>
+                          <div className="mt-2 text-[11px] text-zinc-500">via deterministic check</div>
                         </div>
-                        <div className={`flex w-10 shrink-0 items-center justify-center self-center text-lg ${splitKind === 'confirmed' ? 'text-emerald-400' : 'text-amber-400'}`}>
-                          {splitKind === 'confirmed' ? '=' : (artifact.mode === 'math' ? '≠' : '!')}
+                        {/* Center divider line + symbol — static (no animation), matches wedge post-reveal */}
+                        <div
+                          className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2"
+                          style={{ width: '1px', zIndex: 1 }}
+                        >
+                          <div className="absolute inset-0" style={{ background: 'rgba(255,255,255,0.08)' }} />
+                          <div className="absolute left-1/2 top-1/2 z-10 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-zinc-900">
+                            <span className={`text-base font-bold ${splitKind === 'confirmed' ? 'text-emerald-400' : 'text-amber-400'}`}>
+                              {splitKind === 'confirmed' ? '=' : (artifact.mode === 'math' ? '≠' : '!')}
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex min-h-[140px] flex-1 flex-col items-center justify-center px-5 py-4 text-center">
+                        {/* RIGHT column */}
+                        <div className="flex min-h-[140px] w-1/2 flex-col items-center justify-center pl-4 text-center">
                           <div className="mb-2 text-[10px] uppercase tracking-[0.16em] text-zinc-500">
                             {artifact.mode === 'math' ? 'Wolfram Alpha' : 'Alternate method'}
                           </div>
-                          {artifact.mode === 'math' ? (
-                            <KaTeXBoundary
-                              fallback={
-                                wolframDisplay
-                                  ? <span className={`${jetbrainsMono.className} text-sm text-zinc-300`}>{wolframDisplay}</span>
+                          <div className="overflow-x-auto">
+                            {artifact.mode === 'math' ? (
+                              <KaTeXBoundary
+                                fallback={
+                                  wolframDisplay
+                                    ? <span className={`${jetbrainsMono.className} text-sm text-zinc-300`}>{wolframDisplay}</span>
+                                    : <span className="text-sm italic text-zinc-500">Result unavailable</span>
+                                }
+                              >
+                                {wolframDisplay
+                                  ? <div className="[&_.katex]:text-[1.1em]"><BlockMath math={wolframDisplay} /></div>
                                   : <span className="text-sm italic text-zinc-500">Result unavailable</span>
-                              }
-                            >
-                              {wolframDisplay
-                                ? <div className="[&_.katex]:text-[1.1em]"><BlockMath math={wolframDisplay} /></div>
-                                : <span className="text-sm italic text-zinc-500">Result unavailable</span>
-                              }
-                            </KaTeXBoundary>
-                          ) : (
-                            (advancedVerifResult ?? artifact)?.audit?.audit_answer ? (
-                              <>
-                                <span className={`${jetbrainsMono.className} text-sm text-zinc-300`}>
-                                  {(advancedVerifResult ?? artifact)?.audit?.audit_answer}
-                                </span>
-                                {(advancedVerifResult ?? artifact)?.audit?.method && (
-                                  <div className="mt-2 text-xs text-zinc-500">{(advancedVerifResult ?? artifact)?.audit?.method}</div>
-                                )}
-                              </>
+                                }
+                              </KaTeXBoundary>
                             ) : (
-                              <span className="text-sm italic text-zinc-500">Result unavailable</span>
-                            )
-                          )}
+                              (advancedVerifResult ?? artifact)?.audit?.audit_answer ? (
+                                <>
+                                  <span className={`${jetbrainsMono.className} text-sm text-zinc-300`}>
+                                    {(advancedVerifResult ?? artifact)?.audit?.audit_answer}
+                                  </span>
+                                  {(advancedVerifResult ?? artifact)?.audit?.method && (
+                                    <div className="mt-2 text-xs text-zinc-500">{(advancedVerifResult ?? artifact)?.audit?.method}</div>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-sm italic text-zinc-500">Result unavailable</span>
+                              )
+                            )}
+                          </div>
+                          <div className="mt-2 text-[11px] text-zinc-500">
+                            {artifact.mode === 'math' ? 'via CAS' : 'via cross-method audit'}
+                          </div>
                         </div>
-                      </div>
-                      <div className="mt-2 flex">
-                        <div className="flex-1 text-center text-[10px] text-zinc-600">via deterministic check</div>
-                        <div className="w-10 shrink-0" />
-                        <div className="flex-1 text-center text-[10px] text-zinc-600">via CAS</div>
                       </div>
                     </>
                   )
@@ -2278,8 +2303,8 @@ export default function Home() {
                   </div>
                 )}
 
-                {/* Badge — hidden while wedge animating, or when split is showing */}
-                {(!wedgeActive || (wedgePhase === 'done' && splitKind === null)) && (
+                {/* Badge — hidden while wedge animating and when split is showing (split header is the readout) */}
+                {splitKind === null && (!wedgeActive || wedgePhase === 'done') && (
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     <div
                       className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium ${getBadgeClasses(artifact.verification.badge)}`}
@@ -2308,7 +2333,7 @@ export default function Home() {
 
                 {/* Action cluster — always visible, never ghosts */}
                 <div className={`flex items-center gap-3 text-xs text-zinc-500 ${
-                  shouldGhost ? 'mt-0 border-t border-white/[0.06] pt-3' : 'mt-4'
+                  splitKind !== null ? 'mt-0 border-t border-white/[0.06] pt-3' : 'mt-4'
                 }`}>
                   <button
                     type="button"
@@ -2581,9 +2606,9 @@ export default function Home() {
           {/* Mode tabs — dim when solution is displayed, full on hover */}
           <div
             className="relative z-20 mb-3 flex items-center gap-5 pl-4 transition-opacity duration-200"
-            style={{ opacity: loading ? 0.4 : artifact ? 0.4 : 1 }}
+            style={{ opacity: loading ? 0.4 : artifact ? 0 : 1 }}
             onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.opacity = '1'; }}
-            onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.opacity = loading ? '0.4' : artifact ? '0.4' : '1'; }}
+            onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.opacity = loading ? '0.4' : artifact ? '0' : '1'; }}
           >
             <button
               type="button"
@@ -2737,7 +2762,7 @@ export default function Home() {
                   }
                 }}
                 disabled={loading}
-                placeholder={ghostQuestion || examples[exampleIndex]}
+                placeholder={ghostQuestion || (sState.pendingNewSession ? 'Ask a question to start a new session.' : examples[exampleIndex])}
                 rows={3}
                 className="block w-full resize-none bg-transparent px-5 pb-2 pt-4 text-sm text-zinc-100 placeholder:text-zinc-600 outline-none disabled:cursor-not-allowed disabled:opacity-50"
               />

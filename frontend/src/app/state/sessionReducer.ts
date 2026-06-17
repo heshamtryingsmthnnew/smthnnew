@@ -45,6 +45,8 @@ export type State = {
 
   expandedSessions: Record<string, boolean>; // explicit overrides only
 
+  pendingNewSession: boolean; // true after "New session" click, until first solve reconciles
+
   sidebarCollapsed: boolean;
 
   tabMicrocopy: 'started_new_session' | null; // Brief #5 consumes
@@ -69,6 +71,7 @@ export type Action =
   | { type: 'CLEAR_TAB_MICROCOPY' }
   | { type: 'TOGGLE_SESSION'; sessionId: string }
   | { type: 'SET_SIDEBAR_COLLAPSED'; value: boolean }
+  | { type: 'START_NEW_SESSION' }
   | { type: 'SESSION_RENAMED'; sessionId: string; name: string }
   | { type: 'ACTIVATE_SESSION'; sessionId: string }
   | { type: 'DEACTIVATE_SESSION' }
@@ -90,6 +93,7 @@ export const initialState: State = {
   displayedSessionId: null,
   displayedSolveId: null,
   expandedSessions: {},
+  pendingNewSession: false,
   sidebarCollapsed: false,
   tabMicrocopy: null,
   batch: { panelOpen: false, job: null },
@@ -171,6 +175,7 @@ export function sessionReducer(state: State, action: Action): State {
         displayedSessionId: session.id,
         displayedSolveId: solve.id,
         tabMicrocopy: newTabMicrocopy,
+        pendingNewSession: false,
       };
     }
 
@@ -279,6 +284,7 @@ export function sessionReducer(state: State, action: Action): State {
         displayedSessionId: action.sessionId,
         displayedSolveId: null,          // empty composer, not an old solve (§6b)
         tabMicrocopy: null,              // clear any stale cue on deliberate entry
+        pendingNewSession: false,        // cancel any deferred-creation intent
         // Surface the session's contents in the sidebar — other sessions' expand
         // state is left untouched (never undo a user's explicit expand).
         expandedSessions: { ...state.expandedSessions, [action.sessionId]: true },
@@ -292,6 +298,17 @@ export function sessionReducer(state: State, action: Action): State {
         displayedSessionId: null,
         displayedSolveId: null,
         tabMicrocopy: null,
+        pendingNewSession: false,
+      };
+
+    case 'START_NEW_SESSION':
+      return {
+        ...state,
+        activeSessionId: null,
+        displayedSessionId: null,
+        displayedSolveId: null,
+        tabMicrocopy: null,
+        pendingNewSession: true,
       };
 
     // Reserved — no-ops until delete brief

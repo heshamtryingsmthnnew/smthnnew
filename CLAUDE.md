@@ -1318,8 +1318,9 @@ UI Fixes 2 (UI_FIXES_2_BRIEF.md) ✅ COMPLETE
     SESSION_RENAMED flow, unchanged. Delete action deferred to a future brief.
   - Solution-view action cluster (Proof details | Advanced verification |
     View graph) no longer ghosts on hover — always opacity-100, always
-    present. shouldGhost no longer drives opacity, only the framing
-    border-t/pt-3 treatment when the split is showing.
+    present. Split framing (border-t on action cluster, border-b on split
+    columns) gates on splitKind !== null — present on both live and reloaded
+    splits. shouldGhost removed.
   - Suppressed the `checked` one-line message flicker during the first-solve
     CAS auto-fire: user_reason now hidden while advancedVerifResult is null
     AND wedgeActive is true (in addition to the existing
@@ -1753,7 +1754,8 @@ Frontend (/frontend/src/app/page.tsx)
     ("Use the math keyboard"), SHOW_FORMAT_EXAMPLE ("See formatting tips" /
     "Check the problem formatting" depending on reason code), and
     SIMPLIFY_WORDING (unreachable, DOMAIN_AMBIGUITY never returned).
-    displayedSuggestions = artifact?.suggestions directly — no filter needed.
+    displayedSuggestions filters out action === 'RUN_ADVANCED_VERIFICATION'
+    (defensive; backend no longer emits this but filter prevents any regression).
     Styled distinct from the `checked` badge: rounded-md, leading icon via
     getSuggestionIcon(action), border/hover treatment that reads as an
     action button rather than a status pill.
@@ -1769,6 +1771,12 @@ Frontend (/frontend/src/app/page.tsx)
       discrepancy → amber header "⚠ Discrepancy Detected", ≠/! symbol
       null → simple one-line note ("External check unavailable...") below answer
     Split renders inside Final Answer box replacing centered BlockMath.
+    Static (non-wedge) split path: w-1/2 columns, absolute 1px center divider
+    (rgba(255,255,255,0.08)) with circular bg-zinc-900 badge + =/≠/! symbol;
+    footnotes ("via deterministic check"/"via CAS") inside each column.
+    Bottom border on split container + top border on action cluster both gate
+    on splitKind !== null (no longer on shouldGhost/wedgePhase). shouldGhost
+    variable removed. Reload and live post-wedge look identical.
     Right column: direct JetBrains Mono rendering (Wolfram returns plaintext
     not valid LaTeX), sourced via (advancedVerifResult ?? artifact)?.cas/audit
     (Brief 08.1) so a reloaded solve's Wolfram result/audit answer+method
@@ -1782,7 +1790,9 @@ Frontend (/frontend/src/app/page.tsx)
   - Composer: zIndex dynamic via inline style (isActive ? 20 : 10). Removed
     fixed z-50 class. Active at 20 — above solution content, below graph
     popover (z-40) and left panel (z-30).
-  - Mode tabs: opacity 0.4 during loading, 1 otherwise (transition-opacity 200ms).
+  - Mode tabs: opacity 0 (fully ghosted) when artifact present; reveals to 1 on
+    hover (onMouseEnter/Leave inline style). opacity 0.4 during loading (disabled).
+    Fully visible (1) when idle/no artifact.
   - Solution bottom padding: pb-[280px] (was 220px) prevents tab strip overlap.
   - KaTeX scaling: final answer [&_.katex]:text-[1.4em]; section equations
     [&_.katex]:text-[1.1em]; left-aligned, overflow-x-auto wrapper on sections
@@ -1909,12 +1919,17 @@ Phase 5a — Session Data Model (new)
 
 Phase 5a — Sidebar Restructure + Optimistic Insert (new)
   - frontend/src/app/state/sessionReducer.ts: complete reducer module.
-    Types: SessionMeta, SolveMeta, PendingSolve, BucketKey, State, Action.
+    Types: SessionMeta, SolveMeta, PendingSolve, State, Action. (BucketKey removed.)
     Normalized store: sessionsById + solvesById (flat byId maps).
     Two-pointer state: activeSessionId (server-authoritative, new solves only)
     vs displayedSessionId (view-only, loadHistoricalSolve). DISPLAY_SOLVE never
     changes activeSessionId — this invariant is in the reducer.
-    Selectors: getBucketedSessions, getSessionSolves, isSessionExpanded.
+    State fields: expandedSessions: Record<string, boolean> (session open/close);
+    pendingNewSession: boolean (true after START_NEW_SESSION, cleared by
+    SOLVE_RECONCILED/ACTIVATE_SESSION/DEACTIVATE_SESSION).
+    Actions: TOGGLE_SESSION (opens/closes session); START_NEW_SESSION (deferred
+    new-session intent — clears pointers, sets pendingNewSession).
+    Selectors: getRecencySections, getSessionSolves, isSessionExpanded.
     Batch slice (panelOpen, job) reserved; tab microcopy reserved; delete
     cases reserved as no-op stubs.
   - page.tsx: useReducer replaces sidebarCollapsed, historyList, historyLoading
@@ -1934,9 +1949,24 @@ Phase 5a — Sidebar Restructure + Optimistic Insert (new)
     All time buckets expanded by default; sessions default to collapsed —
     user drills in on demand (Polish 01). Bucket/session toggles via reducer.
     Session rows: batch icon for source==='batch'. Pencil rename on hover (Polish 01).
-    Pending rows: "solving…" pulse under their session.
-    Real solve rows: badge dot + raw_input_preview + relativeTime.
-    Active solve highlighted bg-white/[0.05].
+    Session headers: text-[13.5px] font-medium text-zinc-100, equalized for all
+    states (collapsed and expanded). Expanded session distinguished by open chevron
+    only — no box, no restyle. py-1.5 for all session headers.
+    Section labels: px-3 (same as session headers). Label text at 12px aligns with
+    session header text. One clean vertical edge across all sidebar top-level elements.
+    Sections wrapped in space-y-3 containers — inter-session gap 12px (first child
+    excluded so label-to-first ≈ label py-1 bottom only, ≪ inter-session).
+    Solve count annotation: text-[10px] font-normal text-zinc-600.
+    Solve list: all solves shown (no cap). No solve-list guide line.
+    Pending rows: "solving…" pulse. gap-3 py-1.5, dot h-[5px] w-[5px].
+    Real solve rows: badge dot (h-[5px] w-[5px]) + raw_input_preview, text-[13px],
+    gap-3 py-1.5 (horizontal-primary breathing room), rounded-[5px] inset active
+    tint. Active: bg-white/[0.03] text-zinc-200. Hover: bg-white/[0.02].
+    Timestamp removed from solve rows.
+    Expanded solve list: pl-5 mt-1 — modestly indented right of session header.
+    No guide line (indent + leading dot provide the hierarchy cue).
+    Sidebar width: 280px (was 240px, +40px). sidebarWidth var drives all dependent
+    layout (sticky bar, slogan, main content, dot pattern, composer).
   - All dispatch({ type: 'SET_SIDEBAR_COLLAPSED', value }) replacing
     setSidebarCollapsed direct calls.
 
@@ -2017,16 +2047,19 @@ Phase 5a — Recency Sidebar + Access Tracking (new)
   - backend/migrations/003_session_last_accessed.sql: APPLIED AND VERIFIED.
     Adds sessions.last_accessed_at timestamptz NOT NULL DEFAULT now(),
     backfills from last_solve_at, and revises get_or_create_active_session
-    (same 5-arg signature as 002 — CREATE OR REPLACE, no new overload) so
-    both attach branches (activation + in-window clustering) and the insert
-    path set last_accessed_at = p_now alongside last_solve_at. Everything
-    else in the function is byte-for-byte unchanged from 002. Post-apply
-    verification confirmed: information_schema.columns shows
-    last_accessed_at (timestamp with time zone, NOT NULL, default now())
-    on public.sessions; pg_get_function_identity_arguments shows exactly
-    one get_or_create_active_session row with the 5-arg signature
-    (p_user_id uuid, p_anon_session_id text, p_now timestamp with time zone,
-    p_cluster_hours numeric, p_active_session_id uuid) — no stale overload.
+    so both attach branches and the insert path set last_accessed_at = p_now.
+    Post-apply verification confirmed: information_schema.columns shows
+    last_accessed_at on public.sessions; one 5-arg function row confirmed
+    (this was the live signature prior to migration 005).
+  - backend/migrations/005_force_new_session.sql: APPLIED AND VERIFIED.
+    Adds p_force_new boolean DEFAULT false as 6th param to
+    get_or_create_active_session. When true: activation branch guarded by
+    `and not p_force_new`; in-window clustering query skipped → always inserts
+    a fresh 'auto' session. When false: behavior identical to v4.9.x.
+    Post-apply: stale 5-arg overload dropped, schema cache reloaded.
+    pg_get_function_identity_arguments confirms exactly one row:
+    "p_user_id uuid, p_anon_session_id text, p_now timestamp with time zone,
+    p_cluster_hours numeric, p_active_session_id uuid, p_force_new boolean"
   - backend/index.js GET /sessions: select clause includes last_accessed_at;
     result ordered by last_accessed_at descending (was last_solve_at); each
     returned session object includes last_accessed_at.
@@ -2236,6 +2269,158 @@ Phase 5a — Brief 07.2: arrow entry from clean state + activation auto-expand (
     verified -> reload -> split STILL renders (two-column, Wolfram result in
     right column), badge STILL verified, no duplicated user_reason line.
   - BUILD_VERSION: "v4.9.4-rehydrate-verification"
+
+✅ Phase 5a — Brief 08.2: Visual Polish ✅ COMPLETE
+  - FIX 1 (split framing on reload): shouldGhost variable removed entirely.
+    Split bottom border (border-b border-white/[0.06] pb-3) and action cluster
+    top border (border-t border-white/[0.06] pt-3) both gate on
+    splitKind !== null — no longer on wedgePhase==='done'. Static split path
+    (non-wedge branch) restructured to match wedge's post-animation layout:
+    w-1/2 columns with labels, KaTeX content, and footnotes ("via deterministic
+    check"/"via CAS") all inside each column; absolute 1px center divider
+    (rgba(255,255,255,0.08)) with circular bg-zinc-900 badge containing the
+    =/≠/! symbol, colored by splitKind. Old w-10 shrink-0 symbol column and
+    separate footnote row below the split removed. Reload and live post-wedge
+    now look identical.
+  - FIX 2 (suggestion filter): displayedSuggestions filters out any suggestion
+    with action === 'RUN_ADVANCED_VERIFICATION' — toolbar button is the sole
+    entry point for advanced verification. Backend already never emits this
+    action; filter is defensive/future-proof. Chip styling confirmed consistent
+    (rounded-md, border, subtle bg) — no change needed.
+  - FIX 3 (sidebar hierarchy): session header rows gain mt-3.5 spacing between
+    groups (applied unconditionally, collapsed sessions get same gap). Session
+    names promoted to text-[14px] font-medium text-zinc-50 (parent dominates
+    the glance). Solve count annotation dimmed to text-[10px] font-normal
+    text-zinc-600. Expanded solve list wrapped in ml-[11px] border-l
+    border-white/[0.10] pl-3 guide-line container — solves hang off the line,
+    reading as nested within the session rather than continuing a flat list.
+    Per-solve timestamp (relativeTime) dropped from row; dot + preview text
+    remain. relativeTime function removed (no other callers).
+    Solve row text changed from text-zinc-300 to text-zinc-400 (children
+    stay subordinate to session headers).
+  - BUILD_VERSION: "v4.9.5-visual-polish"
+
+✅ Phase 5a — Brief 08.3: Visual Polish 2 ✅ COMPLETE
+  - FIX 1 (duplicate badge on reload): badge pill condition changed from
+    `(!wedgeActive || (wedgePhase === 'done' && splitKind === null))` to
+    `splitKind === null && (!wedgeActive || wedgePhase === 'done')`. Badge now
+    unconditionally suppressed when splitKind !== null (the split header strip
+    is the verification readout; pill never doubles up, including on reload
+    where wedgePhase is always 'idle').
+  - FIX 2 (mode tabs fully ghost in solved state): opacity when artifact
+    present changed from 0.4 → 0; onMouseLeave restores to 0 (not 0.4) when
+    solved. Hover reveal (onMouseEnter → opacity 1) unchanged. Loading dim
+    (0.4) unchanged. Idle (no artifact) remains fully visible (opacity 1).
+  - FIX 3 (section label alignment): "Recent"/"Earlier" section labels changed
+    from px-3 to pl-7 pr-3 so their text left edge aligns with session-name
+    text (which starts after px-3 container + chevron ~17px ≈ 29px total).
+  - FIX 4 (sidebar density, gap, highlight):
+    (a) Removed mt-3.5 from session header row; sessions in each section now
+        wrapped in a space-y-3 container (Tailwind > * + * margin — skips first
+        child) so inter-session gap (12px) is larger than label-to-first gap
+        (label py-1 bottom ~4px only). Label-to-first << inter-session. ✓
+    (b) Right expansion contained — solve rows already use pr-3 matching
+        session header right padding; w-full + truncate on text prevent overflow.
+    (c) Solve rows tightened: py-1.5 → py-1. Session headers kept at py-1.5
+        (larger target, clear parent/child size difference).
+    (d) Timestamp already removed in Brief 08.2.
+    (e) Active-solve highlight lightened: was bg-white/[0.05] (heavy block),
+        now bg-white/[0.03] text-zinc-200 (subtle tint + brighter text marks
+        position without dominating). Non-active hover: bg-white/[0.03] →
+        hover:bg-white/[0.02]. Text color now on button element (inherited),
+        removed from <p> child directly.
+  - BUILD_VERSION: "v4.9.6-visual-polish-2"
+
+✅ Phase 5a — Brief 08.4: Sidebar Containment ✅ COMPLETE
+  - FIX 1 (container box for expanded sessions): when isSessionOpen, outer div
+    gets inline style: background rgba(255,255,255,0.025), border 0.5px solid
+    rgba(255,255,255,0.07), borderRadius 9px, margin 0 12px, padding 6px. Only
+    expanded sessions are boxed; collapsed sessions remain plain full-width rows.
+    The box provides visual containment — header + solves read as one unit.
+  - FIX 2 (all left edges unified): "Recent"/"Earlier" section labels reverted
+    from pl-7 pr-3 (4.9.6 regression) to px-3 — same 12px left as "Sessions"
+    label and all other sidebar labels. Expanded container box left edge at 12px
+    (margin: 0 12px) aligns with label text. Single clean vertical edge across
+    all top-level sidebar elements.
+  - FIX 3 (solve cap at 5 with + N more expander): new SOLVE_CAP = 5 constant.
+    Each session computes visibleSolves (capped or full) and hiddenCount. When
+    session has >5 solves and not expanded: "+" N more" button dispatches
+    TOGGLE_SOLVES_EXPANDED. When expanded and >5: "Show less" recaps. A session
+    with ≤5 solves shows no expander. Backed by new reducer state:
+    solvesExpanded: Record<string, boolean> (absent = capped). New action
+    TOGGLE_SOLVES_EXPANDED { sessionId } toggles membership. TOGGLE_SESSION to
+    closed deletes the sessionId from solvesExpanded (reset on collapse so every
+    fresh open starts capped). Distinct from expandedSessions — two concepts,
+    two flags.
+  - FIX 4 (equalized header weight): session name span changed from
+    text-[14px] font-medium text-zinc-50 to text-[13.5px] font-medium text-zinc-100
+    for ALL sessions (collapsed and expanded). Expanded session distinguished by
+    its container box + open chevron rotation, not by different text weight.
+  - FIX 5 (active-solve inset rounded tint): added rounded-[5px] to solve button
+    className. Active tint bg-white/[0.03] now rendered as inset rounded block,
+    not a full-bleed bar. Sits inside the container's padding.
+  - sessionReducer.ts: solvesExpanded: Record<string, boolean> added to State
+    type and initialState ({}). TOGGLE_SOLVES_EXPANDED added to Action union and
+    reducer. TOGGLE_SESSION case now clears solvesExpanded[sessionId] on collapse.
+  - tsc --noEmit clean. 113/113 verify suite pass.
+  - BUILD_VERSION: "v4.9.7-sidebar-containment"
+
+✅ Phase 5a — Brief 08.5: Sidebar Final ✅ COMPLETE
+  - FIX 1 (container box removed): expanded sessions are plain static headers —
+    same appearance open or closed. No background/border/border-radius wrapper.
+    Expanding reveals the solve list beneath; header does not restyle or get boxed.
+    containerStyle, headerClasses computed vars both removed.
+  - FIX 2 (solve cap removed): all solves shown under an expanded session.
+    solvesExpanded field, TOGGLE_SOLVES_EXPANDED action, cap/slice logic, and
+    + N more / Show less expander all deleted. TOGGLE_SESSION reverted to clean
+    form (no solvesExpanded reset). tsc --noEmit clean.
+  - FIX 3 (horizontal-primary breathing room): dot-to-text gap changed from
+    gap-2 to gap-3 (~12px) — the main fix. Vertical row padding: py-1.5 (was
+    py-1). Status dot: h-[5px] w-[5px] (was 6px). Pending rows get same
+    gap-3 py-1.5 treatment.
+  - FIX 4 (modest rightward indent, no guide line): solve container changed
+    from ml-[11px] border-l border-white/[0.10] pl-3 to plain pl-5. No guide
+    line — indent + leading dot provide the hierarchy signal.
+  - FIX 5 (sidebar widened): sidebarWidth 240 → 280 (+40px). aside class
+    w-60 → w-[280px]. All dependent layout (sticky bar left, slogan, main
+    content marginLeft, dot pattern, composer left/width) driven by sidebarWidth
+    var — no other changes needed.
+  - Retained from 4.9.7: aligned left edges (px-3 on labels, session headers),
+    unified header weight (text-[13.5px] font-medium text-zinc-100), subtle inset
+    active highlight (bg-white/[0.03] rounded-[5px]), no per-row timestamp.
+  - 113/113 verify suite pass. tsc --noEmit clean.
+  - BUILD_VERSION: "v4.9.8-sidebar-final"
+
+✅ Phase 5a — Brief 09: New Session (deferred-creation + force-new) ✅ COMPLETE
+  - Migration (GATED): backend/migrations/005_force_new_session.sql adds
+    p_force_new boolean DEFAULT false to get_or_create_active_session (6th param).
+    When true: activation branch guarded by `and not p_force_new`; in-window
+    clustering query skipped entirely → always inserts a fresh 'auto' session.
+    When false: behavior identical to v4.9.x. last_accessed_at bumped everywhere
+    last_solve_at is (carried from v4.9.0). Stale 5-arg overload must be dropped
+    after apply; schema cache reloaded via NOTIFY pgrst, 'reload schema'.
+  - Backend supabase.js insertSolve(): forceNew param (default false), forwarded
+    as p_force_new to the RPC.
+  - Backend index.js /solve: reads force_new from req.body, passes as forceNew
+    to insertSolve. No other server-side logic — DB function is the authority.
+  - Reducer (sessionReducer.ts): pendingNewSession: boolean added to State +
+    initialState (false). START_NEW_SESSION action: clears active/displayed
+    pointers + tabMicrocopy, sets pendingNewSession = true. SOLVE_RECONCILED,
+    ACTIVATE_SESSION, DEACTIVATE_SESSION all clear pendingNewSession = false.
+  - Frontend page.tsx: handleNewSession() = clearWorkspace() + dispatch
+    START_NEW_SESSION. "New session" nav button (+ icon) in the sidebar nav
+    region between Home and Batch solve, icon-only when collapsed.
+    doSolve /solve body includes force_new: sState.pendingNewSession || false.
+    Textarea placeholder: "Ask a question to start a new session." when
+    pendingNewSession is true (priority: ghostQuestion > pendingNewSession >
+    rotating examples).
+  - scripts/verify/newSession.test.js: 18 assertions — START_NEW_SESSION sets
+    pendingNewSession+clears pointers; SOLVE_RECONCILED/ACTIVATE_SESSION/
+    DEACTIVATE_SESSION each clear pendingNewSession; re-trigger and non-pending
+    regressions. Wired into run.js (131/131 pass). tsc --noEmit clean.
+  - BUILD_VERSION: "v4.10.0-new-session"
+  - Migration 005 APPLIED AND VERIFIED: stale 5-arg overload dropped, schema
+    cache reloaded, pg_proc confirms exactly one 6-arg row with p_force_new.
 
 Phase 5 — Batch Solve (new)
   - backend: solveOne(rawInput, mode) standalone async function — full solve
@@ -2489,6 +2674,16 @@ Phase 4 — History + Library + Auth (new)
     (`/history/get/:id`) must skip the artifact/badge overwrite entirely —
     Tier 1 is a "no Tier 3 result yet" path only, and must never downgrade a
     Tier 3 result back to a Tier 1 one just because `build_version` changed.
+17. "New session" is deferred-creation (v4.10.0): clicking "New session"
+    enters a `pendingNewSession` state — the workspace clears, all session
+    pointers null out, and the next solve sends `force_new: true` to
+    `get_or_create_active_session`, which bypasses the in-window clustering
+    query and always inserts a new `'auto'` session. No empty session row is
+    ever created proactively. The intent is cancelled (pendingNewSession false)
+    by SOLVE_RECONCILED (first solve created the session), ACTIVATE_SESSION
+    (user reopened an existing session instead), or DEACTIVATE_SESSION (Home).
+    "You can reopen any session at will AND start a new one at will" — both
+    halves of the durable-session control model are now complete.
 
 ---
 ## 12. Library & History (Locked)

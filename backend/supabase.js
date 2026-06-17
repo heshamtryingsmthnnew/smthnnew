@@ -29,7 +29,7 @@ function sessionDateLabel(createdAt) {
   return `${months[d.getMonth()]} ${d.getDate()}`;
 }
 
-async function insertSolve({ userId, anonSessionId, rawInput, mode, artifact, activeSessionId }) {
+async function insertSolve({ userId, anonSessionId, rawInput, mode, artifact, activeSessionId, forceNew = false }) {
   const ver = artifact?.verification || {};
   const np = artifact?.normalized_payload || {};
   const problemKind = np.type || null;
@@ -50,6 +50,7 @@ async function insertSolve({ userId, anonSessionId, rawInput, mode, artifact, ac
         p_now:               now,
         p_cluster_hours:     SESSION_CLUSTER_HOURS,
         p_active_session_id: activeSessionId || null,
+        p_force_new:         forceNew || false,
       }
     );
 

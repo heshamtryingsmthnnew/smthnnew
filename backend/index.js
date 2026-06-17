@@ -34,7 +34,7 @@ const batchUpload = multer({
   },
 });
 
-const BUILD_VERSION = "v4.9.4-rehydrate-verification";
+const BUILD_VERSION = "v4.10.0-new-session";
 const WOLFRAM_APP_ID = process.env.WOLFRAM_APP_ID;
 const SOLUTION_MODEL = process.env.SOLUTION_MODEL || 'claude-sonnet-4-5';
 
@@ -2119,6 +2119,7 @@ Mode: physics`;
     const user = token ? getUserFromToken(token) : null;
     const anonSessionId = req.headers['x-session-id'] || null;
     const activeSessionId = req.body?.active_session_id || null;
+    const forceNew = !!req.body?.force_new;
 
     let solveRow = null;
     try {
@@ -2129,6 +2130,7 @@ Mode: physics`;
         mode: safeMode,
         artifact,
         activeSessionId,
+        forceNew,
       });
     } catch (dbErr) {
       console.error('[solve] DB log failed (non-fatal):', dbErr.message);

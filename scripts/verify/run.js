@@ -13,6 +13,7 @@ const tests = [
   'scripts/verify/recencySidebar.test.js',
   'scripts/verify/persistVerification.test.js',
   'scripts/verify/rehydrateVerification.test.js',
+  'scripts/verify/newSession.test.js',
 ];
 
 let allPassed = true;
