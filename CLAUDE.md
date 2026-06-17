@@ -2408,8 +2408,10 @@ Phase 5a — Brief 07.2: arrow entry from clean state + activation auto-expand (
     pointers + tabMicrocopy, sets pendingNewSession = true. SOLVE_RECONCILED,
     ACTIVATE_SESSION, DEACTIVATE_SESSION all clear pendingNewSession = false.
   - Frontend page.tsx: handleNewSession() = clearWorkspace() + dispatch
-    START_NEW_SESSION. "New session" nav button (+ icon) in the sidebar nav
-    region between Home and Batch solve, icon-only when collapsed.
+    START_NEW_SESSION. "New session" affordance is a quiet label-scale row
+    (text-[11px] text-zinc-600 hover:text-zinc-300, px-3 py-1, small + SVG)
+    inside the sessions scrollable region, directly below the "Sessions" label
+    and above "RECENT" / the first session row. Only visible when sidebarOpen.
     doSolve /solve body includes force_new: sState.pendingNewSession || false.
     Textarea placeholder: "Ask a question to start a new session." when
     pendingNewSession is true (priority: ghostQuestion > pendingNewSession >
@@ -2418,7 +2420,9 @@ Phase 5a — Brief 07.2: arrow entry from clean state + activation auto-expand (
     pendingNewSession+clears pointers; SOLVE_RECONCILED/ACTIVATE_SESSION/
     DEACTIVATE_SESSION each clear pendingNewSession; re-trigger and non-pending
     regressions. Wired into run.js (131/131 pass). tsc --noEmit clean.
-  - BUILD_VERSION: "v4.10.0-new-session"
+  - BUILD_VERSION: "v4.10.1-newsession-placement"
+    (v4.10.0 bumped to v4.10.1 to reflect placement move: "New session" button
+    relocated from the nav region to the session list, above "RECENT".)
   - Migration 005 APPLIED AND VERIFIED: stale 5-arg overload dropped, schema
     cache reloaded, pg_proc confirms exactly one 6-arg row with p_force_new.
 

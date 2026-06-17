@@ -1610,18 +1610,6 @@ export default function Home() {
             {sidebarOpen && <span>Home</span>}
           </button>
 
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); handleNewSession(); }}
-            className={`flex w-full items-center rounded-md py-2 text-[14px] text-zinc-300 transition-colors hover:bg-white/[0.03] hover:text-zinc-100 ${sidebarOpen ? 'gap-3 px-3' : 'justify-center px-0'}`}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-            {sidebarOpen && <span>New session</span>}
-          </button>
-
           {BATCH_UI_ENABLED && (
             <button
               type="button"
@@ -1670,6 +1658,18 @@ export default function Home() {
         {sidebarOpen ? (
           <div className="flex-1 min-h-0 overflow-y-auto" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
             <div className="px-3 pb-1 pt-0 text-[11px] uppercase tracking-wider text-zinc-500">Sessions</div>
+
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); handleNewSession(); }}
+              className="mb-1 flex w-full items-center gap-1.5 px-3 py-1 text-[11px] text-zinc-600 transition-colors hover:text-zinc-300"
+            >
+              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              New session
+            </button>
 
             {/* Loading indicator */}
             {sState.loadStatus === 'loading' && (
