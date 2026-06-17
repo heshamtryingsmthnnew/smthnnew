@@ -1662,9 +1662,9 @@ export default function Home() {
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); handleNewSession(); }}
-              className="mb-1 flex w-full items-center gap-1.5 px-3 py-1 text-[11px] text-zinc-600 transition-colors hover:text-zinc-300"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-[13.5px] font-medium text-zinc-400 transition-colors hover:text-zinc-100"
             >
-              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="flex-shrink-0">
                 <line x1="12" y1="5" x2="12" y2="19" />
                 <line x1="5" y1="12" x2="19" y2="12" />
               </svg>
