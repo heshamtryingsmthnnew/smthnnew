@@ -1634,35 +1634,87 @@ UI Fixes 2 (UI_FIXES_2_BRIEF.md) ✅ COMPLETE
   - Free tier: Export entry point absent from UI entirely. Not hidden,
     not disabled — not rendered for free users.
 
-🟡 Phase 6a — Production Deployment — IN PROGRESS (code-ready, platform deploy pending)
-  - §0 cleanup ✅: debug.observation sweep (jpeg_bug_2026_05 call sites deleted,
+✅ Phase 6a — Production Deployment ✅ LIVE (§2/§3 actual platform deploy completed
+   after founder supplied Vercel + Railway account access mid-brief)
+  - §0 cleanup: debug.observation sweep (jpeg_bug_2026_05 call sites deleted,
     kind unregistered), dead /history/list endpoint removed.
-  - §1 POST /events hardening ✅ (Tier-B gated, implemented + curl-verified,
-    reviewed before commit per the Autonomy convention): FRONTEND_EMITTABLE_KINDS
-    allowlist in eventKinds.js (400 on any other kind); identity derived only
-    from the auth JWT / X-Session-Id header, never the request body (curl-
-    demonstrated: a spoofed body session_id/user_id is ignored, the header
-    value is what gets stored); 8KB payload cap (413); 60/min per-identity
-    in-memory rate limit (429), single-instance assumption documented in code.
-  - §2/§3 code-only prep ✅: `/health` returns { status, build_version,
-    timestamp }. CORS now an explicit allowlist (FRONTEND_ORIGIN env var,
-    comma-separated for multiple origins, plus localhost for dev) instead of
-    the previous open `cors()` — fails closed (no origin allowed) until
-    FRONTEND_ORIGIN is set on the platform. events-fallback JSONL write
-    already degrades gracefully on failure (pre-existing, confirmed not
-    changed). Frontend app shell (layout.tsx): metadataBase +
-    openGraph.images wired to a placeholder SVG (frontend/public/og-image.svg)
-    — not a designed asset, replace when the share-permalinks brief ships
-    public solve pages.
-  - §2 (actual Railway/Render deploy), §3 (actual Vercel deploy + custom
-    domain), §4 (production Supabase Auth redirect flip — Tier-B gated), and
-    §5 (production smoke run) are BLOCKED: no platform credentials, no CLI
-    session, and no domain are available in the assistant's environment.
-    These require the founder to either supply access or run the deploy
-    steps directly. BUILD_VERSION intentionally NOT bumped to
-    v5.0.0-production — that tag is reserved for when the product is
-    actually live, per the no-fabrication rule; bumping it now would
-    misrepresent deployment state that hasn't happened.
+  - §1 POST /events hardening (Tier-B gated, implemented + curl-verified against
+    both localhost and the deployed instance, reviewed before commit per the
+    Autonomy convention): FRONTEND_EMITTABLE_KINDS allowlist in eventKinds.js
+    (400 on any other kind); identity derived only from the auth JWT /
+    X-Session-Id header, never the request body (curl-demonstrated: a spoofed
+    body session_id/user_id is ignored, the header value is what gets stored);
+    8KB payload cap (413); 60/min per-identity in-memory rate limit (429),
+    single-instance assumption documented in code.
+  - §2 Backend: deployed to **Railway** (chosen over Render — Render's
+    free/starter tier spins down after 15 min idle, adding a 30-50s cold start
+    on top of the ~13s median solve latency; Railway's always-on hobby tier
+    avoids that). Service `ergo-backend`, domain
+    https://ergo-backend-production.up.railway.app (Railway-provided subdomain;
+    no custom domain — founder chose to launch on platform defaults). Env vars
+    set via `railway variable set --stdin` (values piped directly from the
+    local .env file, never typed into a command or printed to any transcript):
+    ANTHROPIC_API_KEY, WOLFRAM_APP_ID, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
+    FRONTEND_ORIGIN. BATCH_DEV_ALLOW explicitly set to `false` (not copied from
+    the local dev value) — batch must stay gated off until Phase 6b ships a
+    real Pro check, per the locked "batch is Pro-only" rule. `/health` live,
+    returns build_version + timestamp. CORS: explicit allowlist via
+    FRONTEND_ORIGIN (fails closed if unset) + localhost for dev.
+  - §3 Frontend: deployed to **Vercel**. Project `hesham7/ergo-frontend`,
+    production URL https://ergo-frontend-mu.vercel.app (default *.vercel.app —
+    no custom domain per founder's choice). Env vars set via `vercel env add`
+    (Production environment): NEXT_PUBLIC_API_URL (-> the Railway URL),
+    NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY (public/publishable
+    by design — safe in client bundle), NEXT_PUBLIC_DESMOS_API_KEY (same),
+    NEXT_PUBLIC_SITE_URL (-> the Vercel URL, for OG metadataBase).
+    NEXT_PUBLIC_SHOW_BATCH_UI intentionally NOT set — its local-dev value is
+    `true` (commented "Do not set in production" in the file itself); omitting
+    it makes the code's own `=== 'true'` check default to false/absent, same
+    as BATCH_DEV_ALLOW above. layout.tsx: metadataBase + openGraph.images wired
+    to a placeholder SVG (frontend/public/og-image.svg) — not a designed asset,
+    replace when the share-permalinks brief ships public solve pages.
+  - Deploy blocker found and fixed: Vercel refused to build 16.0.3 ("Vulnerable
+    version of Next.js detected"). Bumped to the latest stable 16.2.10 (same
+    major version, no source changes) — tsc clean, local `next build` clean,
+    then deployed clean. eslint-config-next bumped to match.
+  - CORS loop closed: FRONTEND_ORIGIN (Railway) <-> NEXT_PUBLIC_API_URL /
+    NEXT_PUBLIC_SITE_URL (Vercel) cross-wired after both first deploys, each
+    redeployed once to pick up the other's URL.
+  - §4 Production Supabase Auth redirect (Tier-B gated) — PROPOSED, NOT
+    APPLIED: frontend calls `signInWithOtp({ options: { emailRedirectTo:
+    window.location.origin } })`, so Supabase's Auth -> URL Configuration must
+    allow `https://ergo-frontend-mu.vercel.app` (Site URL) and
+    `https://ergo-frontend-mu.vercel.app/**` (Redirect URLs), in addition to
+    the existing `http://localhost:3000/**` for local dev. No Supabase
+    dashboard access in the assistant's environment — this requires the
+    founder to apply it directly.
+  - §5 Production smoke run — run against the live URLs, curl transcripts in
+    the Phase 6a session report:
+    - ✅ Anonymous solve: badge renders (verified/confirmed on a clean
+      example), solve row persisted to Supabase with solve_id +
+      cluster_session_id + an auto-named session.
+    - ✅ CORS: disallowed origin gets no Access-Control-Allow-Origin header;
+      the real frontend origin does.
+    - ✅ Events: non-allowlisted kind -> 400; spoofed body identity ignored,
+      header identity used (verified via the same logEvent()/Supabase insert
+      path already proven live by the solve persistence test — the events
+      table itself was not directly queried, to avoid handling the
+      service_role key outside the deploy scripts).
+    - ✅ Wolfram advanced verification: /verify on a differentiation problem
+      returned cas.verdict "confirmed", badge upgraded to "verified".
+    - ⚠️ NOT independently verified: magic-link sign-in end-to-end (needs a
+      real inbox + browser click-through) and sidebar recency UI behavior —
+      no browser automation tool is available in this environment. Founder
+      should spot-check both manually once §4's redirect URL is applied.
+  - Mid-run finding (NOT fixed here — out of scope, "no feature work"):
+    a longer differentiation problem's model response hit the
+    `max_tokens: 1200` cap mid-generation, produced unparseable JSON, and
+    degraded to badge "checked" / VALIDATION_INCONCLUSIVE rather than
+    crashing — the graceful-degradation path worked as designed, but the
+    token budget itself may be too tight for longer solutions. Logged as an
+    open item for a follow-up brief.
+  - BUILD_VERSION bumped v4.10.1-newsession-placement -> v5.0.0-production —
+    confirmed live via `/health` after redeploy.
 
 🔲 Phase 6 — Deployment + Monetization (combined)
   - Vercel (frontend) + Railway/Render (backend), custom domain.
@@ -2608,6 +2660,30 @@ Phase 4 — History + Library + Auth (new)
     Profile bottom: shows email + sign-out when authed; sign-in modal opener
     when not. Sign-in modal with AnimatePresence. Re-verification note
     renders below user_reason (zinc-500, date + version).
+
+Phase 6a — Production Deployment (new)
+  - Backend: Railway, service `ergo-backend`,
+    https://ergo-backend-production.up.railway.app. BUILD_VERSION =
+    "v5.0.0-production" (backend/index.js). CORS rewritten from open `cors()`
+    to an explicit allowlist function: FRONTEND_ORIGIN env var
+    (comma-separated) + hardcoded localhost dev origins; unset FRONTEND_ORIGIN
+    fails closed. New `/health` route (status/build_version/timestamp).
+    POST /events hardened: FRONTEND_EMITTABLE_KINDS allowlist (eventKinds.js)
+    checked before anything else (400 if not allowlisted); identity
+    (userId/sessionId used for storage + rate-limiting) derived solely from
+    the auth JWT / X-Session-Id header — request-body identity fields are
+    read into local vars only where structurally necessary and never trusted;
+    8KB request-body size cap (413); in-memory fixed-window rate limiter,
+    60/identity/min (429), single-instance assumption documented inline.
+  - Frontend: Vercel, project `hesham7/ergo-frontend`,
+    https://ergo-frontend-mu.vercel.app. next bumped 16.0.3 -> 16.2.10
+    (Vercel build-time vulnerability gate rejected 16.0.3; no source changes).
+    layout.tsx: metadataBase + openGraph.images (placeholder SVG at
+    frontend/public/og-image.svg).
+  - Both platforms' env vars are dashboard/CLI-managed only, never committed;
+    see Section 9 Phase 6a entry for the full inventory (names only).
+  - Production Supabase Auth redirect URL: proposed (see Section 9), not yet
+    applied — needs founder action in the Supabase dashboard.
 ```
 
 ## 11a. What Claude Code Should Never Do
@@ -3132,12 +3208,29 @@ Prints recent events with aggregations by kind and severity.
   (/solve/[type]/[slug]) don't exist yet, so wiring SEO surfaces for them now would be
   dead config. Frontend app shell got basic meta/OG tags only (title, description, a
   placeholder OG image at /og-image.svg) in Phase 6a §3.
-- [OPEN — Phase 6a] Actual deployment (Railway/Render backend, Vercel frontend +
-  custom domain, production Supabase Auth redirect URLs, production smoke run) is
-  blocked on founder-held credentials/dashboard access and a supplied domain — not
-  something the assistant environment has. Code-level deployment readiness (this
-  brief's §0/§1/§2/§3 code changes) is done; §2/§3/§4/§5's actual platform actions are
-  not. See Phase 6a session report for the full breakdown.
+- [CLOSED — Phase 6a §2/§3] Actual deployment: founder supplied Vercel + Railway
+  account access mid-brief. Backend live on Railway (ergo-backend-production.up.
+  railway.app), frontend live on Vercel (ergo-frontend-mu.vercel.app), both on
+  platform-default domains (no custom domain). CORS loop closed. Smoke-tested —
+  see Section 9 Phase 6a entry for the full curl-verified checklist.
+- [OPEN — Phase 6a §4] Production Supabase Auth redirect URL is proposed (Site URL
+  + Redirect URL = https://ergo-frontend-mu.vercel.app[/**], alongside existing
+  localhost:3000 entries) but NOT applied — no Supabase dashboard access in the
+  assistant's environment. Founder must apply it directly before magic-link
+  sign-in will work on production. Gated (Tier B) — do not apply without this
+  being reviewed.
+- [OPEN — Phase 6a §5] Two smoke-run items were not independently verified: magic-
+  link sign-in end-to-end (needs a real inbox + browser click-through) and sidebar
+  recency UI behavior — no browser automation tool available in this environment.
+  Founder should spot-check both manually, ideally right after applying the §4
+  redirect URL above.
+- [OPEN — Phase 6a] Production finding, NOT fixed (out of brief scope — no feature
+  work): a longer differentiation problem's model response was truncated by
+  `max_tokens: 1200`, produced unparseable JSON, and degraded honestly to badge
+  "checked" / VALIDATION_INCONCLUSIVE rather than crashing (the fallback path
+  worked as designed). Whether 1200 is too tight for longer step-by-step solutions
+  is worth a dedicated look — reopen trigger: recurrence in production logs, or
+  founder decides to size a fix now.
 - [OPEN — decision-sheet tier, check-mode sheet] Check-mode surface design: third
   mode vs. state of the same input surface. Mockup-first — visual decisions
   resolve by reacting to rendered mockups. Gating sub-question: input scope —
