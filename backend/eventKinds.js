@@ -1,9 +1,6 @@
 // Event kinds vocabulary.
 // Adding a kind: update this object AND document the addition in CLAUDE.md Section 17.
 // Removing a kind: confirm no call sites remain, then remove from this object and CLAUDE.md.
-//
-// debug.observation is intentionally outside the structured vocabulary.
-// Every debug.observation call site must be removed before Phase 6 launch.
 
 const EVENT_KINDS = Object.freeze({
   // Solve path
@@ -43,9 +40,6 @@ const EVENT_KINDS = Object.freeze({
   'frontend.katex_render_fail': 'KaTeXBoundary tripped — invalid LaTeX rendered',
   'frontend.desmos_init_fail':  'Desmos calculator failed to initialize',
   'frontend.sse_stream_break':  'Batch solve SSE stream disconnected unexpectedly',
-
-  // Catch-all for testing-phase discoverability — DELETE all call sites before Phase 6
-  'debug.observation':          'Ad-hoc observation during testing. Promote to a structured kind or delete before launch.',
 });
 
 const SEVERITIES = Object.freeze(['info', 'warn', 'error']);
