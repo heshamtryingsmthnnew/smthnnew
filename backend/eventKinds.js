@@ -42,6 +42,18 @@ const EVENT_KINDS = Object.freeze({
   'frontend.sse_stream_break':  'Batch solve SSE stream disconnected unexpectedly',
 });
 
+// Kinds a client is allowed to submit via POST /events. Every other kind is
+// backend-derived (solve/verify/extract/batch/auth internals) and must never
+// be accepted from a request body — accepting one from the client would let
+// it spoof a server-side signal. Extend this list only for kinds that are
+// genuinely observed client-side.
+const FRONTEND_EMITTABLE_KINDS = Object.freeze([
+  'session.loaded_without_new_solve',
+  'frontend.katex_render_fail',
+  'frontend.desmos_init_fail',
+  'frontend.sse_stream_break',
+]);
+
 const SEVERITIES = Object.freeze(['info', 'warn', 'error']);
 
 function assertValidKind(kind) {
@@ -63,4 +75,4 @@ function assertValidSeverity(severity) {
   }
 }
 
-module.exports = { EVENT_KINDS, SEVERITIES, assertValidKind, assertValidSeverity };
+module.exports = { EVENT_KINDS, FRONTEND_EMITTABLE_KINDS, SEVERITIES, assertValidKind, assertValidSeverity };

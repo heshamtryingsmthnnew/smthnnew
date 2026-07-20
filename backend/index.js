@@ -10,6 +10,7 @@ const { logCasEvent } = require('./casLogger');
 const { runPhysicsAudit } = require('./physicsAudit');
 const { insertSolve, persistVerificationResult, getUserFromToken, supabase, recomputeSessionName } = require('./supabase');
 const { logEvent, newCorrelationId } = require('./eventLog');
+const { FRONTEND_EMITTABLE_KINDS } = require('./eventKinds');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -34,14 +35,37 @@ const batchUpload = multer({
   },
 });
 
-const BUILD_VERSION = "v4.10.1-newsession-placement";
+const BUILD_VERSION = "v5.0.0-production";
 const WOLFRAM_APP_ID = process.env.WOLFRAM_APP_ID;
 const SOLUTION_MODEL = process.env.SOLUTION_MODEL || 'claude-sonnet-4-5';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(cors());
+// CORS: locked to the production frontend origin, set via FRONTEND_ORIGIN in
+// the platform dashboard (comma-separated if more than one, e.g. an apex +
+// www pair). Localhost is always allowed for local dev. No wildcard origin —
+// if FRONTEND_ORIGIN is unset, only localhost is allowed (fails closed, not
+// open, until the platform env var is configured).
+const FRONTEND_ORIGINS = (process.env.FRONTEND_ORIGIN || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+const DEV_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000'];
+
+app.use(cors({
+  origin(origin, callback) {
+    // No Origin header: server-to-server calls, curl, platform health checks.
+    if (!origin) return callback(null, true);
+    if (DEV_ORIGINS.includes(origin) || FRONTEND_ORIGINS.includes(origin)) {
+      return callback(null, true);
+    }
+    // Disallowed origin: omit Access-Control-Allow-Origin rather than
+    // throwing — the browser enforces the block client-side; the server
+    // doesn't need to 500.
+    return callback(null, false);
+  },
+}));
 app.use(express.json());
 
 // Math.js instance
@@ -55,6 +79,12 @@ const client = process.env.RUN_VALIDATION_TESTS === "true"
 // Simple health check
 app.get('/', (req, res) => {
   res.send('Backend is running!');
+});
+
+// Platform health check — build version + timestamp, used by Railway/Render
+// (or whichever platform is chosen) to confirm the deployed instance is live.
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', build_version: BUILD_VERSION, timestamp: new Date().toISOString() });
 });
 
 // ----- Verification helpers -----
@@ -3101,15 +3131,67 @@ app.post('/batch/solve', async (req, res) => {
   res.end();
 });
 
+// ---- POST /events hardening (Phase 6a §1) ----
+// In-memory fixed-window rate limiter, keyed by server-derived identity.
+// Single-instance assumption: this map lives in one process's memory, so it
+// resets on redeploy/restart and does not share state across instances. If
+// the backend ever scales to multiple instances, this needs a shared store
+// (e.g. Redis) — noted here rather than built now, per the brief's "in-memory
+// is acceptable for v1" guidance.
+const EVENTS_RATE_LIMIT_PER_MIN = 60;
+const EVENTS_RATE_WINDOW_MS = 60 * 1000;
+const eventsRateLimitStore = new Map(); // identityKey -> { count, windowStart }
+
+function checkEventsRateLimit(identityKey) {
+  const now = Date.now();
+  const entry = eventsRateLimitStore.get(identityKey);
+  if (!entry || now - entry.windowStart >= EVENTS_RATE_WINDOW_MS) {
+    eventsRateLimitStore.set(identityKey, { count: 1, windowStart: now });
+    return true;
+  }
+  entry.count += 1;
+  return entry.count <= EVENTS_RATE_LIMIT_PER_MIN;
+}
+
+const EVENTS_PAYLOAD_MAX_BYTES = 8 * 1024; // 8KB
+
 // ---- POST /events — frontend event logging (fire-and-forget; never blocks caller) ----
 // Accepts frontend-originated events (frontend.*, session.loaded_without_new_solve, etc.).
-// All kinds must be registered in eventKinds.js.
+// All kinds must be registered in eventKinds.js AND in FRONTEND_EMITTABLE_KINDS —
+// registration alone is not enough, since most registered kinds are backend-only.
 app.post('/events', (req, res) => {
-  const { kind, severity, correlation_id, session_id, payload, message } = req.body;
+  const { kind, severity, correlation_id, payload, message } = req.body || {};
 
+  // Allowlist: reject any kind the client isn't permitted to submit, even if
+  // it's a valid registered kind elsewhere in eventKinds.js (e.g. solve.exception
+  // is real but must only ever be logged by the server that observed it).
+  if (!FRONTEND_EMITTABLE_KINDS.includes(kind)) {
+    return res.status(400).json({ error: 'Event kind not accepted from client' });
+  }
+
+  const bodySize = Buffer.byteLength(JSON.stringify(req.body || {}), 'utf8');
+  if (bodySize > EVENTS_PAYLOAD_MAX_BYTES) {
+    return res.status(413).json({ error: 'Payload too large' });
+  }
+
+  // Identity is derived server-side only. The client body carries no identity
+  // fields (session_id/user_id) that are trusted for storage or rate-limiting —
+  // a request cannot claim to be a different session or user than its own
+  // auth JWT / X-Session-Id header says it is.
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
   const user = token ? getUserFromToken(token) : null;
+  const anonSessionId = req.headers['x-session-id'] || null;
+
+  const identityKey = user?.id
+    ? `user:${user.id}`
+    : anonSessionId
+      ? `anon:${anonSessionId}`
+      : `ip:${req.ip}`;
+
+  if (!checkEventsRateLimit(identityKey)) {
+    return res.status(429).json({ error: 'Rate limit exceeded' });
+  }
 
   try {
     logEvent({
@@ -3117,7 +3199,7 @@ app.post('/events', (req, res) => {
       severity: severity || 'info',
       correlationId: correlation_id || null,
       userId: user?.id || null,
-      sessionId: session_id || req.headers['x-session-id'] || null,
+      sessionId: anonSessionId,
       buildVersion: BUILD_VERSION,
       payload: payload || null,
       message: message || null,
