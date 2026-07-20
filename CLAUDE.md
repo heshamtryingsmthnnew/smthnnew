@@ -219,6 +219,41 @@ STRATEGIC_DECISIONS.md.
 
 ---
 
+## Product Identity — Checking
+
+- **Checking is the product identity. Solving is the free-tier discovery
+  surface.** The core interaction: a student arrives holding a candidate
+  answer they don't trust — their own work, an AI's output, a peer's
+  solution — and Ergo renders a verdict with step-level proof. This
+  inverts the original solve-first framing.
+- **Why:** verification is invisible to a user who can't already solve the
+  problem ("Verified" is decoration on a solve). It becomes fully legible
+  the moment the user brings an answer they're unsure about. Checking
+  makes the trust architecture the product instead of a badge on the
+  product.
+- **The step-level diagnostic is the conversion engine.** "Your answer is
+  wrong, and here is the exact step where it broke, with both evaluated
+  forms" — pointed at the student's work, not just model output — is the
+  Pro feature worth paying for before an exam. Its quality is the top
+  product priority. Bar: good enough that one student tells another about
+  the moment it caught their mistake.
+- **The environment emerges; it is never announced.** Sessions/collections
+  are the destination, not the launch message. Build the substrate
+  functional and quiet; invest nothing past functional; let students
+  discover organized checked coursework at exam time. "Ergo is an
+  environment" is a category, not a hook.
+- **Verification engine freeze — precise scope:** Tier 1/2/3 *coverage and
+  accuracy* receive no further investment beyond what the check flow
+  strictly requires. This freeze does NOT cover applying the existing
+  step-verification architecture (step_kind classification + deterministic
+  equivalence) to user-submitted work — that application is the top
+  priority, not an exception. The frozen thing is engine breadth; the
+  prioritized thing is engine aim.
+- **The one-sentence definition is open** — see STRATEGIC_DECISIONS.md,
+  "The sentence."
+
+---
+
 ## 6. Validation Architecture (Locked)
 
 ### Tier 1 — Deterministic (Default)
@@ -270,6 +305,13 @@ The step_kind taxonomy is permanent infrastructure. When a proprietary
 CAS ships (logged in STRATEGIC_DECISIONS.md), derivation and application
 steps gain verification coverage without any refactor. The UI and
 architecture are unchanged — more step kinds earn badges over time.
+
+**Strategic note (checking repositioning):** the diagnostic must work on
+**user-submitted work** — not just model output — and its quality on real
+wrong answers is the make-or-break product priority. The architecture here
+(step_kind labeling by the model, deterministic equivalence as sole
+correctness authority) is unchanged; extension to user-submitted input is
+specced in the forthcoming check-mode decision sheet, not here.
 
 ### Hard Rule — "No AI Checks AI" Scope
 
@@ -344,9 +386,22 @@ Pro is not limit removal only. The following are Pro-exclusive:
 - Full solve history
 
 ### Growth strategy
-- SEO: many targeted solver pages (one per problem type), not one generic page
-- Funnel: SEO → free use → query limit or CAS gate → Pro conversion
-- Free tier is the discovery and conversion engine
+Four channels, in priority order:
+1. **Share permalinks / public verified-solve pages** (§14 system, unchanged)
+   — the strongest structural asset; quality-gated, viral by construction.
+2. **The "it caught the AI's wrong answer" story** — the retellable content
+   angle for social/word-of-mouth.
+3. **Campus presence (NYUAD, from August 2026)** — genuine accelerant:
+   embedded access, exam-season urgency, zero CAC. First proving ground for
+   a repeatable playbook — never the product's identity or ceiling.
+4. **SEO canonical pages** — slow compounding layer underneath. Never the
+   primary bet; a zero-authority domain doing programmatic solver pages
+   loses that game in 2026.
+
+Distribution is the binding constraint: weekly progress is judged on
+whether check quality and distribution readiness moved, not build volume.
+
+Free tier is the discovery and conversion engine.
 
 ---
 
@@ -354,6 +409,19 @@ Pro is not limit removal only. The following are Pro-exclusive:
 
 ```
 9. Implementation Phases
+
+Current priorities (checking repositioning, see Product Identity — Checking):
+1. Finish collections — functional and quiet, nothing past functional (per
+   DECISION_SHEET_grouping_model.md).
+2. Check-mode decision sheet (mockup-first) → check flow build.
+3. Step-diagnostic quality on user-submitted work — tested against real
+   wrong answers.
+4. Phase 6: deployment + Stripe, as specced.
+5. Launch: sentence locked from real check cases; share permalinks live;
+   campus push timed to term.
+
+Everything else in the 5b/6 backlog (Export, extended Collections,
+Interactive Mode) waits unless it directly serves the check launch.
 
 ✅ Completed
 
@@ -1480,6 +1548,24 @@ UI Fixes 2 (UI_FIXES_2_BRIEF.md) ✅ COMPLETE
   - Reducer slices reserved: batch.panelOpen, batch.job, BATCH_PANEL_TOGGLE,
     BATCH_JOB_SET, BATCH_QUEUE_UPDATED.
 
+✅ Checking Repositioning — Docs Fold-In ✅ COMPLETE
+  - CLAUDE.md: new "Product Identity — Checking" section (before §6), §13
+    rewritten around the checking-first framing, §8 growth strategy replaced
+    with the four-channel priority order, Step-Level Verification section
+    annotated (locked mechanism text unchanged), five drift guards added to
+    §11a, Open Items updated with four check-mode decision-sheet questions,
+    Autonomy convention gained a Tier-A batching rule and a weekly
+    constraint-measure rule, §9 gained a current-priorities note above the
+    phase list.
+  - STRATEGIC_DECISIONS.md: OPEN QUESTION 1 annotated with a dated update
+    (original text preserved beneath it), plus three new entries —
+    verification engine freeze (locked), distribution strategy + business
+    ceiling honesty (locked), and "the sentence" (open, decision rule locked).
+  - Docs-only brief — zero code, schema, or prompt changes. The check flow
+    itself remains unspecified pending the forthcoming check-mode decision
+    sheet.
+  - BUILD_VERSION: "v4.8.1-docs-checking-repositioning"
+
 🔲 Phase 5b — Pre-Deployment Features
 
   Step-Level Verification:
@@ -2579,6 +2665,11 @@ Phase 4 — History + Library + Auth (new)
   ungated requests — the frontend gate is convenience, the 403 is security
 - Reintroduce FREE_BATCH_CAP in any form — batch is Pro-only, no "free batch"
   concept exists. PRO_BATCH_CAP=50 is the only cap.
+- Lead with "environment," "workspace," or "all your coursework in one place" in any copy or positioning
+- Revert to solve-first framing anywhere in docs, copy, or UI text — checking is the identity, solving is the free discovery surface
+- Make SEO the primary growth plan or build programmatic pages ahead of the check launch
+- Expand Tier 1/2/3 verification coverage or accuracy beyond check-flow needs (applying existing step verification to user-submitted work is in scope; broadening the engine is not)
+- Tie Ergo's identity or success narrative to NYUAD — first proving ground, nothing more
 
 ---
 ## 11b. What Claude Code Must Always Do
@@ -2739,27 +2830,26 @@ Hard rules for batch UX:
 ---
 ## 13. One-Paragraph Product Summary
 
-Ergo. is a trust-first math and physics solver whose differentiator
-is visible correctness at every level — final answer, individual
-solution steps, and cross-method audit. It serves engineers,
-researchers, and advanced students who need a correct, verifiable
-answer. The solve experience is a single vertical flow: input →
-answer → visible verification state → proof → optional depth on
-demand. Radically minimal: no rail, no duplicated controls, no chat
-feel. Deterministic validation (math.js) is the backbone. Step-level
-verification classifies each solution step and runs equivalence checks
-where deterministic methods apply — honest labeling everywhere else,
-with a clear upgrade path to proprietary CAS coverage. CAS,
-Collections, Export, and step diagnostics are gated behind Pro
-($12/month). Verified solves become public canonical pages at
-/solve/[type]/[slug], discoverable by search and sharable by any
-user via /v/[hash] — share permalinks and SEO pages are the same
-system. Collections let Pro users organize and auto-group their
-library. Export produces PDF, LaTeX, and Anki decks for single
-solves and collections. The product ships with Stripe on day one.
-The business target is 250–300 Pro users for $2,000+/month net,
-driven by SEO on the canonical solve pages and a free-to-paid
-funnel gated on CAS, Collections, and Export.
+Ergo. is a trust-first math and physics checker for students in technical
+programs. A student arrives holding a candidate answer they don't trust —
+their own work, an AI's output, a peer's solution — and Ergo renders a
+verdict with step-level proof: which step broke, and why. Checking is the
+product identity; solving remains the free-tier discovery surface that
+introduces the trust architecture. Deterministic validation (math.js) is
+the backbone, with tiered CAS and cross-method audit as escalation paths —
+no AI checks AI: correctness is decided by deterministic validation or CAS,
+never by a second model call grading a first. Step-level verification
+classifies each solution step and runs equivalence checks where
+deterministic methods apply — honest labeling everywhere else. The
+step-level diagnostic run on a student's own submitted work is the core Pro
+feature ($12/month), alongside CAS, Collections, and Export. Verified
+solves become public canonical pages at /solve/[type]/[slug], discoverable
+by search and sharable by any user via /v/[hash] — share permalinks and
+canonical pages are the same system, and the strongest structural growth
+asset. Growth is share-driven and campus-accelerated (NYUAD, from August
+2026, as the first proving ground), with SEO as a slow compounding layer
+underneath — never the primary bet. The product ships with Stripe on day
+one. The business target is 250–300 Pro users for $2,000+/month net.
 
 ---
 ## 14. Share Permalinks & Public Solve Pages
@@ -3003,6 +3093,22 @@ Prints recent events with aggregations by kind and severity.
   reload). Replaced by server-side per-user monthly limits at deployment.
 - [SCHEDULED — pre-Phase-6] Cleanup sweep: resolve all debug.observation call sites
   (incl. the jpeg_bug_2026_05 diagnostic), remove the dead /history/list endpoint.
+- [OPEN — decision-sheet tier, check-mode sheet] Check-mode surface design: third
+  mode vs. state of the same input surface. Mockup-first — visual decisions
+  resolve by reacting to rendered mockups. Gating sub-question: input scope —
+  problem + candidate answer only, vs. optional pasted working (enables "your
+  step 3 broke"), vs. working required.
+- [OPEN — decision-sheet tier, check-mode sheet] Free/Pro boundary for checking
+  (what a free check includes; whether checking ever consumes CAS on free tier).
+  Constraints: free convincing enough to spread; Pro diagnostic clearly worth $12.
+- [OPEN — decision-sheet tier, check-mode sheet] Check verdict vocabulary:
+  whether check outcomes need their own user-facing states (e.g., Correct /
+  Incorrect at step N / Couldn't verify) vs. reusing the solve badge set. Same
+  honesty rules.
+- [OPEN — decision-sheet tier, check-mode sheet] Batch × Check: whether batch
+  becomes "check my whole problem set" (discrepancy-first navigation already
+  built fits this); scope decision.
+- [DONE — this brief] Repo docs folded to checking repositioning.
 
 ---
 ## Autonomy, Decision & Brief-Authoring Convention
@@ -3076,6 +3182,15 @@ Verification accumulation:
   by scripts/verify/run.js. This suite is the project's "verification agent" —
   runnable evidence that replaces manual deterministic testing. Manual testing is
   reserved for UX/visual behavior only.
+
+Batching and cadence:
+- **Batch Tier-A work into long autonomous runs:** multiple Tier-A briefs may
+  be handed to Claude Code as one session with acceptance criteria +
+  scripts/verify checks; review the final state. Brief-by-brief supervision is
+  dropped for Tier-A work. Tier-B gates unchanged — they are the system's
+  strength.
+- **Weekly measure is "did the constraint move"** (check quality, distribution
+  readiness) — not brief count or build volume.
 
 ---
 ## Maintaining this context (standing rule)

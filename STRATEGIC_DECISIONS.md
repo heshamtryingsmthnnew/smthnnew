@@ -8,6 +8,13 @@
 
 ## OPEN QUESTION 1 — What actually makes Ergo. subscribable?
 
+**Update (2026-07-20):** The checking repositioning is the working answer.
+The step-level diagnostic run on the *student's own* submitted work — not
+just model output — is the candidate monetization driver, replacing
+"better answers" as the wedge. This question stays open; the
+30-day-conversion-data trigger below stands, and now specifically tests
+whether the check diagnostic converts.
+
 **Status:** Unresolved. Deferred until post-Phase 5 with real conversion data.
 
 ### The concern
@@ -430,6 +437,68 @@ the landmark the user navigated back to. Resolved by the `'reopened'` freeze
 introduced in PHASE_5A_BRIEF_06_1 (v4.8.1) — see CLAUDE.md Principles &
 Learnings and §10 Current Code State. No further action; recorded so the
 reasoning is traceable.
+
+---
+
+## LOCKED — Verification engine: past diminishing returns
+
+**Status:** Locked.
+
+Tier 1/2/3 coverage and accuracy are frozen beyond what the check flow
+strictly requires. Every additional engine hour is an hour off the actual
+constraint (distribution + check experience).
+
+**Reopen trigger:** post-launch data showing check-flow failures traceable
+to engine coverage gaps.
+
+Cross-reference: the SymPy CAS entry (OPEN QUESTION 3) — that trigger logic
+is unchanged.
+
+---
+
+## LOCKED — Distribution strategy + business ceiling honesty
+
+**Status:** Locked.
+
+### Channels, in priority order
+1. Share permalinks / public verified-solve pages (§14 system, unchanged) —
+   the strongest structural asset; quality-gated, viral by construction.
+2. The "it caught the AI's wrong answer" story — the retellable content
+   angle for social/word-of-mouth.
+3. Campus presence (NYUAD, from August 2026) — genuine accelerant: embedded
+   access, exam-season urgency, zero CAC. First proving ground for a
+   repeatable playbook — never the product's identity or ceiling.
+4. SEO canonical pages — slow compounding layer underneath. Never the
+   primary bet; a zero-authority domain doing programmatic solver pages
+   loses that game in 2026.
+
+### Business ceiling honesty
+Students are a permanently low-willingness-to-pay market. Realistic
+ceiling as a niche checker: low thousands/month. Top-tier execution across
+multiple campuses/channels over 18–24 months: mid four figures to low five
+figures/month. Real, sharp, valuable — not venture-scale. Ergo is the
+compounding equity layer; freelance income is the fast layer — never
+invert.
+
+---
+
+## OPEN — The sentence (decision rule locked)
+
+**Status:** Open. Decision rule for resolving it is locked.
+
+Two candidates:
+1. **Definition-style:** "Ergo checks your answer — yours or ChatGPT's —
+   and shows you exactly which step went wrong." (The answer to "what is
+   Ergo" on the site and in person.)
+2. **Moment-style:** "It caught a mistake in step 3 that would've cost me
+   half the marks." (The retold version — the shape marketing engineers
+   toward; the bar the diagnostic must clear.)
+
+**Rules:** must describe a moment, not features; must be something a
+student would say to a friend; environment/get-things-done framing
+rejected. Final wording pressure-tested against real check cases (real
+problems + real wrong answers) before launch copy locks — discovered from
+the product's best moment, not invented.
 
 ---
 ## REVISION LOG
