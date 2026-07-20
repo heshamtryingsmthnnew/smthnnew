@@ -6,11 +6,15 @@ import './globals.css';
 const geist = Geist({ subsets: ['latin'] });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'),
   title: 'Ergo.',
   description: 'The answer, and the proof.',
   openGraph: {
     title: 'Ergo.',
     description: 'The answer, and the proof.',
+    // Placeholder — replace with a designed asset when the share-permalinks
+    // brief builds public solve pages (see CLAUDE.md Open Items).
+    images: ['/og-image.svg'],
   },
 };
 

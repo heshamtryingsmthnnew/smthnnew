@@ -1634,6 +1634,36 @@ UI Fixes 2 (UI_FIXES_2_BRIEF.md) ✅ COMPLETE
   - Free tier: Export entry point absent from UI entirely. Not hidden,
     not disabled — not rendered for free users.
 
+🟡 Phase 6a — Production Deployment — IN PROGRESS (code-ready, platform deploy pending)
+  - §0 cleanup ✅: debug.observation sweep (jpeg_bug_2026_05 call sites deleted,
+    kind unregistered), dead /history/list endpoint removed.
+  - §1 POST /events hardening ✅ (Tier-B gated, implemented + curl-verified,
+    reviewed before commit per the Autonomy convention): FRONTEND_EMITTABLE_KINDS
+    allowlist in eventKinds.js (400 on any other kind); identity derived only
+    from the auth JWT / X-Session-Id header, never the request body (curl-
+    demonstrated: a spoofed body session_id/user_id is ignored, the header
+    value is what gets stored); 8KB payload cap (413); 60/min per-identity
+    in-memory rate limit (429), single-instance assumption documented in code.
+  - §2/§3 code-only prep ✅: `/health` returns { status, build_version,
+    timestamp }. CORS now an explicit allowlist (FRONTEND_ORIGIN env var,
+    comma-separated for multiple origins, plus localhost for dev) instead of
+    the previous open `cors()` — fails closed (no origin allowed) until
+    FRONTEND_ORIGIN is set on the platform. events-fallback JSONL write
+    already degrades gracefully on failure (pre-existing, confirmed not
+    changed). Frontend app shell (layout.tsx): metadataBase +
+    openGraph.images wired to a placeholder SVG (frontend/public/og-image.svg)
+    — not a designed asset, replace when the share-permalinks brief ships
+    public solve pages.
+  - §2 (actual Railway/Render deploy), §3 (actual Vercel deploy + custom
+    domain), §4 (production Supabase Auth redirect flip — Tier-B gated), and
+    §5 (production smoke run) are BLOCKED: no platform credentials, no CLI
+    session, and no domain are available in the assistant's environment.
+    These require the founder to either supply access or run the deploy
+    steps directly. BUILD_VERSION intentionally NOT bumped to
+    v5.0.0-production — that tag is reserved for when the product is
+    actually live, per the no-fabrication rule; bumping it now would
+    misrepresent deployment state that hasn't happened.
+
 🔲 Phase 6 — Deployment + Monetization (combined)
   - Vercel (frontend) + Railway/Render (backend), custom domain.
   - NEXT_PUBLIC_API_URL env var wired for production.
@@ -3081,18 +3111,33 @@ Prints recent events with aggregations by kind and severity.
 ---
 ## Open Items / Carry-Forward (update as resolved — the repo, not chat memory, carries state)
 
-- [OPEN] POST /events hardening — allowlist frontend-emittable kinds, derive identity
-  server-side (never trust the client body), cap payload size, rate-limit. Was split
-  out of Brief #5 (Tier-B surface, own brief). Frontend continues calling POST /events
-  as-is until that brief ships.
+- [CLOSED — Phase 6a §1] POST /events hardening — allowlist (FRONTEND_EMITTABLE_KINDS
+  in eventKinds.js), identity derived server-side from JWT/X-Session-Id only (client
+  body identity fields ignored), 8KB payload cap (413), 60/min per-identity in-memory
+  rate limit (429, single-instance assumption noted in code). Implemented and curl-
+  verified; this was a Tier-B gated section — see Phase 6a session report for the
+  review-before-commit record.
 - [PARKED] Deeper verification-framing question — whether the `checked` badge label
   and the ~60% Tier-1 coverage gap need rethinking. Reopen trigger: free tier still
   reads as untrustworthy after living with the Option-B copy. (Also in
   STRATEGIC_DECISIONS.)
 - [SCHEDULED — Phase 6] First-solve CAS auto-fire is page-session-scoped (re-fires on
   reload). Replaced by server-side per-user monthly limits at deployment.
-- [SCHEDULED — pre-Phase-6] Cleanup sweep: resolve all debug.observation call sites
-  (incl. the jpeg_bug_2026_05 diagnostic), remove the dead /history/list endpoint.
+- [CLOSED — Phase 6a §0] Cleanup sweep: all 5 debug.observation call sites (the
+  jpeg_bug_2026_05 diagnostic — confirmed non-recurring) deleted; 'debug.observation'
+  unregistered from eventKinds.js; dead /history/list endpoint removed from backend
+  (frontend had zero references).
+- [OPEN — Phase 6a] Sitemap generation and schema.org structured data for public solve
+  pages are deferred to the share-permalinks brief (§14) — those routes
+  (/solve/[type]/[slug]) don't exist yet, so wiring SEO surfaces for them now would be
+  dead config. Frontend app shell got basic meta/OG tags only (title, description, a
+  placeholder OG image at /og-image.svg) in Phase 6a §3.
+- [OPEN — Phase 6a] Actual deployment (Railway/Render backend, Vercel frontend +
+  custom domain, production Supabase Auth redirect URLs, production smoke run) is
+  blocked on founder-held credentials/dashboard access and a supplied domain — not
+  something the assistant environment has. Code-level deployment readiness (this
+  brief's §0/§1/§2/§3 code changes) is done; §2/§3/§4/§5's actual platform actions are
+  not. See Phase 6a session report for the full breakdown.
 - [OPEN — decision-sheet tier, check-mode sheet] Check-mode surface design: third
   mode vs. state of the same input surface. Mockup-first — visual decisions
   resolve by reacting to rendered mockups. Gating sub-question: input scope —
