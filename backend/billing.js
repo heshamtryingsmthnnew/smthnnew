@@ -178,7 +178,15 @@ async function getDailyUsage(userId, anonSessionId) {
   if (userId) query = query.eq('user_id', userId);
   else if (anonSessionId) query = query.eq('anon_session_id', anonSessionId);
   else return 0;
-  const { count } = await query;
+  const { count, error } = await query;
+  if (error) {
+    // Fail open (matches this project's "counting/observability failures never
+    // block the user" convention — same as insertSolve's fire-and-forget DB
+    // writes) but LOUDLY — a silent `count || 0` here previously masked a real
+    // permission-denied error as "0 used" (caught during Phase 6b §5 testing).
+    console.error('[billing] getDailyUsage query failed:', error.message);
+    return 0;
+  }
   return count || 0;
 }
 
@@ -197,7 +205,11 @@ async function getMonthlyUsage(userId, anonSessionId) {
   if (userId) query = query.eq('user_id', userId);
   else if (anonSessionId) query = query.eq('anon_session_id', anonSessionId);
   else return 0;
-  const { count } = await query;
+  const { count, error } = await query;
+  if (error) {
+    console.error('[billing] getMonthlyUsage query failed:', error.message);
+    return 0;
+  }
   return count || 0;
 }
 
@@ -232,7 +244,11 @@ async function getMonthlyFeatureUsage(featureKey, userId, anonSessionId) {
   if (userId) query = query.eq('user_id', userId);
   else if (anonSessionId) query = query.eq('session_id', anonSessionId);
   else return 0;
-  const { count } = await query;
+  const { count, error } = await query;
+  if (error) {
+    console.error('[billing] getMonthlyFeatureUsage query failed:', error.message);
+    return 0;
+  }
   return count || 0;
 }
 
@@ -275,7 +291,14 @@ async function hasUsedAutoFire(userId, anonSessionId) {
   if (userId) query = query.eq('user_id', userId);
   else if (anonSessionId) query = query.eq('anon_session_id', anonSessionId);
   else return true; // no identity at all — never grant the freebie to an unidentifiable caller
-  const { count } = await query;
+  const { count, error } = await query;
+  if (error) {
+    // Opposite default from the usage counters above: fail CLOSED here (treat
+    // as "already used"). A DB hiccup should never grant a second uncounted
+    // free auto-fire — skipping the one-time demo once is the safer failure.
+    console.error('[billing] hasUsedAutoFire query failed:', error.message);
+    return true;
+  }
   return (count || 0) > 0;
 }
 

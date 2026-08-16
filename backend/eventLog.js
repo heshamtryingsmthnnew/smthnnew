@@ -64,11 +64,18 @@ function logEvent({ kind, severity, correlationId, userId, sessionId, buildVersi
 }
 
 function writeFallback(row, reason) {
+  // Loud on purpose — this was previously silent (fallback file write itself
+  // logged on failure, but landing in the fallback path at all did not), which
+  // is exactly how 262 events across this project's history (including every
+  // logEvent() call from 2026-06-05 through the Phase 6b events-grant fix)
+  // silently never reached Supabase. Still non-blocking: this never throws to
+  // the caller, it just makes sure the failure is visible in server logs.
+  console.error(`[eventLog] Supabase write failed for kind "${row.kind}", falling back to local file: ${reason}`);
   try {
     const line = JSON.stringify({ ...row, _fallback_reason: reason, _ts: new Date().toISOString() }) + '\n';
     fs.appendFileSync(FALLBACK_PATH, line);
   } catch (err) {
-    console.error('[eventLog] Fallback write failed:', err.message);
+    console.error('[eventLog] Fallback write ALSO failed (event may be lost):', err.message);
   }
 }
 

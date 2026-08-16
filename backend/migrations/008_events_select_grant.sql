@@ -1,0 +1,47 @@
+-- BRIEF_phase6b_stripe.md — Gate 3 §5 testing follow-up: events grants
+--
+-- (B — GATED, same class of issue as 007 — but bigger). First discovered as a
+-- SELECT gap: billing.js's getMonthlyFeatureUsage() is the first code path in
+-- this codebase to ever read events back via the backend's service_role
+-- client. Investigating further (checking backend/logs/events-fallback.jsonl)
+-- found every entry's _fallback_reason is "permission denied for table
+-- events" going all the way back to 2026-06-05 (build v4.4.0-quick-wins, when
+-- the events table was first built) through today, 262 entries, every kind
+-- (session.*, verify.*, billing.* today). service_role has never had INSERT
+-- on this table either — every logEvent() call in this project's history has
+-- silently fallen back to a local file instead of reaching Supabase. This
+-- predates Phase 6b entirely; it's flagged here because Gate 3 testing is
+-- what surfaced it, not because this brief caused it. In production (Railway)
+-- that fallback file lives in the container's ephemeral filesystem and is
+-- wiped on redeploy — historical events that fell back there are very likely
+-- unrecoverable. That data-loss question is a separate founder decision, out
+-- of scope for this migration, which only fixes the grants going forward.
+--
+-- A pre-existing bug in billing.js's usage counters masked the SELECT half of
+-- this as "0 used" instead of surfacing the error — fixed in the same commit
+-- as this migration (getDailyUsage/getMonthlyUsage/getMonthlyFeatureUsage/
+-- hasUsedAutoFire now log query errors instead of silently treating them as
+-- zero usage / not-yet-used).
+--
+-- Migration 001 (events table) never granted SELECT or INSERT to
+-- service_role — it enabled RLS with a comment stating "service_role only"
+-- without the GRANTs that actually make that true. This migration is
+-- additive and does not change RLS or any table structure.
+--
+-- STATUS: APPLIED AND VERIFIED. Post-apply check confirmed service_role has
+-- SELECT and INSERT on public.events (alongside REFERENCES/TRIGGER/TRUNCATE
+-- from schema defaults).
+
+GRANT SELECT, INSERT ON public.events TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- POST-APPLY VERIFICATION — run after applying and paste the output:
+--
+--   SELECT grantee, privilege_type
+--   FROM information_schema.role_table_grants
+--   WHERE table_schema = 'public' AND table_name = 'events' AND grantee = 'service_role'
+--   ORDER BY privilege_type;
+--
+-- Expected: service_role now includes SELECT and INSERT (plus whatever
+-- REFERENCES/TRIGGER/TRUNCATE it already had from schema defaults).
+-- ---------------------------------------------------------------------------
