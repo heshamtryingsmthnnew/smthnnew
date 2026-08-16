@@ -275,14 +275,16 @@ async function persistVerificationResult({ solveId, userId, anonSessionId, artif
   return { persisted: true };
 }
 
-// Decode JWT payload locally — avoids a network round-trip to Supabase auth on every request.
-// The 'sub' claim is the user ID; Supabase always sets it.
-function getUserFromToken(token) {
+// Verifies the JWT against Supabase Auth (signature + expiry) rather than trusting an
+// unverified local decode of the payload. Phase 6b: requirePro and every other identity
+// check in this codebase now gate on this — an unverified 'sub' claim would let anyone
+// forge a token claiming to be any user_id and read another user's Pro status.
+async function getUserFromToken(token) {
+  if (!token) return null;
   try {
-    const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const payload = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
-    if (!payload.sub) return null;
-    return { id: payload.sub, email: payload.email || null };
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || !data?.user) return null;
+    return { id: data.user.id, email: data.user.email || null };
   } catch {
     return null;
   }

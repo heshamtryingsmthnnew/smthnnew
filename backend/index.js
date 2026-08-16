@@ -11,6 +11,11 @@ const { runPhysicsAudit } = require('./physicsAudit');
 const { insertSolve, persistVerificationResult, getUserFromToken, supabase, recomputeSessionName } = require('./supabase');
 const { logEvent, newCorrelationId } = require('./eventLog');
 const { FRONTEND_EMITTABLE_KINDS } = require('./eventKinds');
+const { stripe } = require('./stripeClient');
+const {
+  computeIsPro, getBillingProfile, ensureBillingProfileCustomer,
+  upsertBillingProfileFromSubscription, requirePro,
+} = require('./billing');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -52,6 +57,9 @@ const FRONTEND_ORIGINS = (process.env.FRONTEND_ORIGIN || '')
   .map((origin) => origin.trim())
   .filter(Boolean);
 const DEV_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000'];
+// Checkout/Portal redirect target — the production frontend when configured,
+// else local dev. Same source of truth as the CORS allowlist above.
+const FRONTEND_BASE_URL = FRONTEND_ORIGINS[0] || DEV_ORIGINS[0];
 
 app.use(cors({
   origin(origin, callback) {
@@ -66,6 +74,128 @@ app.use(cors({
     return callback(null, false);
   },
 }));
+
+// ---- POST /billing/webhook — MUST be mounted before express.json() below.
+// Stripe signature verification requires the raw, unparsed request body;
+// express.raw() here is scoped to this one route only (via express.raw() as
+// route-level middleware, not app.use()), so every other route is unaffected.
+// Because this route is registered first, it — not the app.use(express.json())
+// call further down — is what actually handles POST /billing/webhook requests.
+const HANDLED_WEBHOOK_EVENTS = new Set([
+  'checkout.session.completed',
+  'customer.subscription.created',
+  'customer.subscription.updated',
+  'customer.subscription.deleted',
+  'invoice.payment_failed',
+]);
+
+app.post('/billing/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
+  const signature = req.headers['stripe-signature'];
+  let event;
+
+  try {
+    event = stripe.webhooks.constructEvent(req.body, signature, process.env.STRIPE_WEBHOOK_SECRET);
+  } catch (err) {
+    console.error('[billing/webhook] signature verification failed:', err.message);
+    logEvent({
+      kind: 'billing.webhook_rejected',
+      severity: 'warn',
+      buildVersion: BUILD_VERSION,
+      payload: { reason: 'bad_signature', error_message: err.message?.slice(0, 200) },
+      message: 'Webhook signature verification failed',
+    });
+    return res.status(400).send(`Webhook Error: ${err.message}`);
+  }
+
+  // Unhandled event types: 200 and ignore — never 4xx/5xx, which would make
+  // Stripe retry an event we were never going to act on anyway.
+  if (!HANDLED_WEBHOOK_EVENTS.has(event.type)) {
+    return res.json({ received: true, handled: false });
+  }
+
+  try {
+    let subscription = null;
+    let fallbackUserId = null;
+
+    if (event.type === 'checkout.session.completed') {
+      const session = event.data.object;
+      if (session.mode !== 'subscription' || !session.subscription) {
+        return res.json({ received: true, handled: false, reason: 'non_subscription_checkout' });
+      }
+      fallbackUserId = session.client_reference_id || session.metadata?.user_id || null;
+      // checkout.session.completed does not embed full subscription fields —
+      // fetch the authoritative Subscription object rather than trusting
+      // anything inferred from the session/event type alone.
+      subscription = await stripe.subscriptions.retrieve(
+        typeof session.subscription === 'string' ? session.subscription : session.subscription.id
+      );
+    } else if (event.type === 'invoice.payment_failed') {
+      // The event object here is an Invoice, not a Subscription — never guess
+      // status (e.g. hardcode 'past_due') from the event type. Fetch the
+      // subscription itself, which Stripe will already have transitioned.
+      const invoice = event.data.object;
+      const subscriptionId = typeof invoice.subscription === 'string' ? invoice.subscription : invoice.subscription?.id;
+      if (!subscriptionId) {
+        return res.json({ received: true, handled: false, reason: 'invoice_without_subscription' });
+      }
+      subscription = await stripe.subscriptions.retrieve(subscriptionId);
+    } else {
+      // customer.subscription.created / .updated / .deleted — the event
+      // object IS the authoritative subscription already; no extra API call.
+      subscription = event.data.object;
+    }
+
+    const result = await upsertBillingProfileFromSubscription({
+      subscription,
+      eventCreated: event.created,
+      fallbackUserId,
+    });
+
+    if (result.applied) {
+      logEvent({
+        kind: 'billing.subscription_synced',
+        severity: 'info',
+        userId: result.userId,
+        buildVersion: BUILD_VERSION,
+        payload: { event_type: event.type, status: result.status, stripe_event_id: event.id },
+        message: 'billing_profiles upserted from webhook',
+      });
+    } else if (result.reason === 'stale_event') {
+      logEvent({
+        kind: 'billing.webhook_rejected',
+        severity: 'info',
+        userId: result.userId || null,
+        buildVersion: BUILD_VERSION,
+        payload: { event_type: event.type, reason: 'stale_event', stripe_event_id: event.id },
+        message: 'Webhook event rejected as stale/out-of-order (idempotency)',
+      });
+    } else if (result.reason === 'no_user_id') {
+      console.warn('[billing/webhook] could not resolve user_id for event', event.id, event.type);
+      logEvent({
+        kind: 'billing.webhook_rejected',
+        severity: 'warn',
+        buildVersion: BUILD_VERSION,
+        payload: { event_type: event.type, reason: 'no_user_id', stripe_event_id: event.id },
+        message: 'Webhook event could not be attributed to a user',
+      });
+    }
+
+    res.json({ received: true, handled: true, applied: result.applied, reason: result.reason || null });
+  } catch (err) {
+    // A genuine processing failure (e.g. transient DB error) — 500 so Stripe
+    // retries later, unlike the "unhandled event type" 200-and-ignore path above.
+    console.error('[billing/webhook] handler error:', err.message);
+    logEvent({
+      kind: 'billing.webhook_exception',
+      severity: 'error',
+      buildVersion: BUILD_VERSION,
+      payload: { event_type: event.type, stripe_event_id: event.id, error_message: err.message?.slice(0, 200) },
+      message: 'Uncaught exception processing webhook event',
+    });
+    res.status(500).json({ error: 'Webhook processing failed' });
+  }
+});
+
 app.use(express.json());
 
 // Math.js instance
@@ -2146,7 +2276,7 @@ Mode: physics`;
 
     const authHeader = req.headers['authorization'] || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-    const user = token ? getUserFromToken(token) : null;
+    const user = token ? await getUserFromToken(token) : null;
     const anonSessionId = req.headers['x-session-id'] || null;
     const activeSessionId = req.body?.active_session_id || null;
     const forceNew = !!req.body?.force_new;
@@ -2232,7 +2362,7 @@ app.post('/verify', async (req, res) => {
   // persistence write below; the verdict itself is computed and returned regardless.
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-  const user = token ? getUserFromToken(token) : null;
+  const user = token ? await getUserFromToken(token) : null;
   const anonSessionId = req.headers['x-session-id'] || null;
 
   const persist = (mergedArtifact) => {
@@ -2544,7 +2674,7 @@ app.get('/history/get/:id', async (req, res) => {
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
 
-  const user = getUserFromToken(token);
+  const user = await getUserFromToken(token);
   if (!user) return res.status(401).json({ error: 'Invalid token' });
 
   const { id } = req.params;
@@ -2660,7 +2790,7 @@ app.post('/auth/merge-session', async (req, res) => {
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
 
-  const user = getUserFromToken(token);
+  const user = await getUserFromToken(token);
   if (!user) return res.status(401).json({ error: 'Invalid token' });
 
   const { session_id } = req.body;
@@ -2708,11 +2838,125 @@ app.post('/auth/merge-session', async (req, res) => {
   }
 });
 
+// ---- Billing (Phase 6b — Stripe) ----
+// Checkout/Portal/Status. The webhook that actually writes billing_profiles
+// lives further down (POST /billing/webhook, mounted before express.json()).
+
+app.post('/billing/checkout', async (req, res) => {
+  const authHeader = req.headers['authorization'] || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  if (!token) return res.status(401).json({ error: 'Unauthorized' });
+
+  const user = await getUserFromToken(token);
+  if (!user) return res.status(401).json({ error: 'Invalid token' });
+
+  try {
+    const profile = await getBillingProfile(user.id);
+    let customerId = profile?.stripe_customer_id || null;
+
+    if (!customerId) {
+      const customer = await stripe.customers.create({
+        email: user.email || undefined,
+        metadata: { user_id: user.id },
+      });
+      customerId = customer.id;
+      await ensureBillingProfileCustomer({ userId: user.id, customerId });
+    }
+
+    const session = await stripe.checkout.sessions.create({
+      mode: 'subscription',
+      customer: customerId,
+      // Redundant with subscription_data.metadata below — client_reference_id
+      // is read on checkout.session.completed itself; subscription_data.metadata
+      // propagates onto the created Subscription object so customer.subscription.*
+      // events carry user_id directly, with no DB lookup required.
+      client_reference_id: user.id,
+      metadata: { user_id: user.id },
+      subscription_data: { metadata: { user_id: user.id } },
+      line_items: [{ price: process.env.STRIPE_PRICE_ID_PRO, quantity: 1 }],
+      success_url: `${FRONTEND_BASE_URL}/?checkout=success`,
+      cancel_url: `${FRONTEND_BASE_URL}/?checkout=cancel`,
+    });
+
+    logEvent({
+      kind: 'billing.checkout_created',
+      severity: 'info',
+      userId: user.id,
+      buildVersion: BUILD_VERSION,
+      payload: { customer_id: customerId },
+      message: 'Checkout Session created',
+    });
+
+    res.json({ url: session.url });
+  } catch (err) {
+    console.error('[billing/checkout] error:', err.message);
+    res.status(500).json({ error: 'Could not start checkout' });
+  }
+});
+
+app.post('/billing/portal', async (req, res) => {
+  const authHeader = req.headers['authorization'] || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  if (!token) return res.status(401).json({ error: 'Unauthorized' });
+
+  const user = await getUserFromToken(token);
+  if (!user) return res.status(401).json({ error: 'Invalid token' });
+
+  try {
+    const profile = await getBillingProfile(user.id);
+    if (!profile?.stripe_customer_id) {
+      return res.status(404).json({ error: 'No billing account found for this user.' });
+    }
+
+    const portalSession = await stripe.billingPortal.sessions.create({
+      customer: profile.stripe_customer_id,
+      return_url: `${FRONTEND_BASE_URL}/`,
+    });
+
+    logEvent({
+      kind: 'billing.portal_created',
+      severity: 'info',
+      userId: user.id,
+      buildVersion: BUILD_VERSION,
+      payload: {},
+      message: 'Customer Portal session created',
+    });
+
+    res.json({ url: portalSession.url });
+  } catch (err) {
+    console.error('[billing/portal] error:', err.message);
+    res.status(500).json({ error: 'Could not open billing portal' });
+  }
+});
+
+// GET /billing/status — isPro + free-tier quota counters. The single source
+// the frontend reads for every gate point (env-driven flags removed in this brief).
+app.get('/billing/status', async (req, res) => {
+  const authHeader = req.headers['authorization'] || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const user = token ? await getUserFromToken(token) : null;
+  const anonSessionId = req.headers['x-session-id'] || null;
+
+  try {
+    const profile = user ? await getBillingProfile(user.id) : null;
+    const isPro = computeIsPro(profile);
+
+    res.json({
+      isPro,
+      status: profile?.status || null,
+      current_period_end: profile?.current_period_end || null,
+    });
+  } catch (err) {
+    console.error('[billing/status] error:', err.message);
+    res.status(500).json({ error: 'Could not load billing status' });
+  }
+});
+
 // ---- GET /sessions — grouped sessions with nested solves for the owner ----
 app.get('/sessions', async (req, res) => {
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-  const user = token ? getUserFromToken(token) : null;
+  const user = token ? await getUserFromToken(token) : null;
   const anonSessionId = req.headers['x-session-id'] || null;
 
   if (!user && !anonSessionId) {
@@ -2797,7 +3041,7 @@ app.patch('/sessions/:id/rename', async (req, res) => {
 
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-  const user = token ? getUserFromToken(token) : null;
+  const user = token ? await getUserFromToken(token) : null;
   const anonSessionId = req.headers['x-session-id'] || null;
 
   if (!user && !anonSessionId) {
@@ -2862,7 +3106,7 @@ app.post('/sessions/:id/access', async (req, res) => {
 
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-  const user = token ? getUserFromToken(token) : null;
+  const user = token ? await getUserFromToken(token) : null;
   const anonSessionId = req.headers['x-session-id'] || null;
 
   if (!user && !anonSessionId) {
@@ -3045,7 +3289,7 @@ app.post('/batch/solve', async (req, res) => {
 
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-  const user = token ? getUserFromToken(token) : null;
+  const user = token ? await getUserFromToken(token) : null;
   const anonSessionId = req.headers['x-session-id'] || null;
 
   // Server-side cap — Pro users only past the gate above, so single cap applies
@@ -3159,7 +3403,7 @@ const EVENTS_PAYLOAD_MAX_BYTES = 8 * 1024; // 8KB
 // Accepts frontend-originated events (frontend.*, session.loaded_without_new_solve, etc.).
 // All kinds must be registered in eventKinds.js AND in FRONTEND_EMITTABLE_KINDS —
 // registration alone is not enough, since most registered kinds are backend-only.
-app.post('/events', (req, res) => {
+app.post('/events', async (req, res) => {
   const { kind, severity, correlation_id, payload, message } = req.body || {};
 
   // Allowlist: reject any kind the client isn't permitted to submit, even if
@@ -3180,7 +3424,7 @@ app.post('/events', (req, res) => {
   // auth JWT / X-Session-Id header says it is.
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-  const user = token ? getUserFromToken(token) : null;
+  const user = token ? await getUserFromToken(token) : null;
   const anonSessionId = req.headers['x-session-id'] || null;
 
   const identityKey = user?.id

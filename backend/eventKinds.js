@@ -40,6 +40,13 @@ const EVENT_KINDS = Object.freeze({
   'frontend.katex_render_fail': 'KaTeXBoundary tripped — invalid LaTeX rendered',
   'frontend.desmos_init_fail':  'Desmos calculator failed to initialize',
   'frontend.sse_stream_break':  'Batch solve SSE stream disconnected unexpectedly',
+
+  // Billing (Phase 6b — Stripe)
+  'billing.checkout_created':   'Checkout Session created for a user (POST /billing/checkout)',
+  'billing.portal_created':     'Customer Portal session created (POST /billing/portal)',
+  'billing.subscription_synced': 'Webhook upserted billing_profiles from an authoritative Stripe subscription object',
+  'billing.webhook_rejected':   'Webhook event rejected: bad signature, or stale/out-of-order event (idempotency)',
+  'billing.webhook_exception':  'Uncaught exception while processing a handled webhook event (500 returned so Stripe retries)',
 });
 
 // Kinds a client is allowed to submit via POST /events. Every other kind is
