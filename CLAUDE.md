@@ -344,10 +344,27 @@ The audit result is always labeled as an audit, never as verification.
 ## 8. Business Model
 
 ### Tiers
-- **Free:** 15 queries/day, single-solve only, no CAS, no advanced verification,
-  no batch, no collections, no export
-- **Pro:** $12/month — unlimited single-solve, CAS, advanced verification,
-  full history, batch (up to 50/batch), collections, export
+- **Free:** 15 queries/day AND 120/month (calendar-month window, whichever
+  hits first), single-solve only, no CAS, no advanced verification,
+  no batch, no collections, no export. 3 free Advanced Verification /
+  Cross-method audit "taste" checks per calendar month, plus one uncounted
+  auto-fire check on the very first solve for a given identity, ever (not
+  page-session-scoped — see Phase 6b below).
+- **Pro:** $12/month — unlimited single-solve (both quotas lifted), unlimited
+  CAS/advanced verification, full history, batch (up to 50/batch),
+  collections, export
+
+### Billing state (Phase 6b — locked)
+`billing_profiles` (Supabase table, keyed by `user_id`) is the sole source of
+truth for Pro status — never a client-supplied claim. Columns: `user_id`,
+`stripe_customer_id`, `stripe_subscription_id`, `status`, `current_period_end`,
+`updated_at`. Written only by the Stripe webhook handler (`POST
+/billing/webhook`), from the authoritative Stripe Subscription object, never
+inferred from event type. **isPro rule:** `status IN ('active', 'trialing')`
+AND `current_period_end` is in the future (1-day clock-skew grace). `past_due`
+is not Pro. Read (with a ≤60s in-process cache) by `backend/billing.js`'s
+`requirePro` middleware and every quota/taste check — see Section 10 for the
+full implementation and Section 9's Phase 6b entry for what shipped.
 
 ### Unit Economics
 - Cost per query: ~$0.004–0.005 (one Sonnet call, normalization embedded)
@@ -367,10 +384,12 @@ $2,000+/month net requires ~250–300 paying Pro users.
 At 4% free-to-paid conversion: need ~7,500 active free users.
 
 ### Deployment + Monetization
-Phase 6 combines deployment and Stripe. The product ships with
-monetization on day one. No free-only launch period.
-Rationale: free-only launch generates API costs with no revenue signal
-and no conversion data to optimize against.
+Phase 6 combines deployment and Stripe, split into two shipped sub-phases:
+6a (production deployment, ✅ live) and 6b (Stripe + server-side tier
+enforcement, ✅ complete — test mode; live-mode keys are a founder-only,
+founder-executed switch, see Phase 6b's go-live checklist in Section 9).
+No free-only launch period. Rationale: free-only launch generates API costs
+with no revenue signal and no conversion data to optimize against.
 
 ### Pro Tier Value (locked)
 Pro is not limit removal only. The following are Pro-exclusive:
@@ -1716,21 +1735,155 @@ UI Fixes 2 (UI_FIXES_2_BRIEF.md) ✅ COMPLETE
   - BUILD_VERSION bumped v4.10.1-newsession-placement -> v5.0.0-production —
     confirmed live via `/health` after redeploy.
 
-🔲 Phase 6 — Deployment + Monetization (combined)
-  - Vercel (frontend) + Railway/Render (backend), custom domain.
-  - NEXT_PUBLIC_API_URL env var wired for production.
-  - Production Supabase Auth redirect URL configured.
-  - Meta/OG tags. Schema.org structured data on public solve pages.
-  - Sitemap generation for canonical /solve/[type]/[slug] pages.
-  - Stripe: subscription checkout, webhook handler
-    (customer.subscription.created / updated / deleted),
-    subscription status stored on Supabase user record.
-    Pro flag read server-side on every gated request.
-    Never trust client-side Pro claim.
-  - Price: $12/month at launch. Test $15 after 30 days conversion data.
-  - ToS at deployment: solving on Ergo. grants Ergo. perpetual right
-    to use verified problem statements and solutions as canonical
-    reference content without user attribution.
+✅ Phase 6b — Stripe + Server-Side Tier Enforcement ✅ COMPLETE (test mode)
+  - §1 Schema (B — gated, applied and verified in 3 passes):
+    006_billing_profiles.sql (table + RLS, "select own row" policy for
+    authenticated, all writes via service_role), 007_billing_profiles_grants.sql
+    (GRANT SELECT/INSERT/UPDATE/DELETE to service_role, GRANT SELECT to
+    authenticated — 006 created the table but never granted base table-level
+    privileges; RLS and GRANTs are separate Postgres layers, discovered live
+    when the webhook's first write hit "permission denied for table
+    billing_profiles" despite correct RLS), 008_events_select_grant.sql
+    (GRANT SELECT, INSERT on events to service_role — see the events-table
+    finding below; unrelated to billing_profiles but discovered via the same
+    testing pass and fixed under the same gated-migration convention).
+  - backend/stripeClient.js: Stripe SDK singleton, no explicit apiVersion pin
+    (uses the SDK's own pinned default). Test-mode keys throughout; live-mode
+    switch is founder-only (see go-live checklist below).
+  - backend/billing.js: computeIsPro() (the locked isPro rule), getBillingProfile()
+    (≤60s in-process cache), upsertBillingProfileFromSubscription() (idempotent —
+    keyed on event.created written into updated_at; replaying an event or
+    receiving a genuinely older out-of-order one is a no-op against a newer
+    row), ensureBillingProfileCustomer() (customer_id written on first
+    /billing/checkout, before any subscription exists), requirePro middleware
+    (attaches req.billingUser), getDailyUsage()/getMonthlyUsage() (solves-table
+    counts, 15/day + 120/month), and a **generic per-feature monthly taste
+    meter** (FEATURE_LIMITS registry + checkFeatureTaste()/consumeFeatureTaste(),
+    keyed by featureKey — not CAS-specific; a future metered feature, e.g. a
+    check diagnostic, adds one FEATURE_LIMITS entry and reuses both functions
+    with zero meter changes). Usage counted via one generic event kind
+    (billing.feature_taste_used, feature_key in payload) rather than a kind per
+    feature, since eventKinds.js's vocabulary is fixed and pre-registered.
+  - Auto-fire redesigned from page-session-scoped to **once per identity, ever**:
+    hasUsedAutoFire() reuses solves.verified_via = 'auto_cas' as its own
+    permanent marker (no new column) — a solve's verified_via can only ever be
+    set to 'auto_cas' once per identity, so "has this identity had their free
+    auto-fire" and "mark it used" are the same write. /solve returns
+    should_auto_fire_verification (computed from prior solves only); /verify
+    independently re-derives eligibility server-side rather than trusting the
+    client's `trigger` field (closes a bypass: a client always claiming
+    trigger:'auto' can no longer dodge the taste meter). For an anonymous
+    identity this necessarily degrades to per-session (anon_session_id is
+    sessionStorage-based and rotates per tab, same as every other free-tier
+    counter in this codebase) — a fresh session grants a fresh auto-fire.
+    Signing in after an anonymous auto-fire correctly carries the marker
+    forward via the existing merge-session re-own, so signing up is never a
+    way to get a bonus.
+  - POST /billing/checkout, POST /billing/portal, GET /billing/status
+    (returns isPro, status, current_period_end, solves.daily/monthly,
+    features.cas_taste, auto_fire_available — the single source the frontend
+    reads for every gate point). POST /billing/webhook mounted with
+    express.raw() between cors() and express.json() (git-diff-confirmed:
+    the raw-body route is registered first, so express.json() never runs for
+    that path) — verifies STRIPE_WEBHOOK_SECRET, handles checkout.session.completed
+    / customer.subscription.created|updated|deleted / invoice.payment_failed,
+    always re-fetches or uses the authoritative Subscription object (never
+    infers status from event type — invoice.payment_failed re-fetches the
+    subscription rather than hardcoding past_due), 200-and-ignores unhandled
+    event types, 500s on genuine processing exceptions (so Stripe retries).
+  - requirePro applied to /batch/extract (before multer parses the upload) and
+    /batch/solve, replacing isBatchAllowed()/BATCH_DEV_ALLOW entirely. The old
+    daily-quota-vs-batch-size check in /batch/solve was removed — batch is
+    Pro-only and Pro has unlimited daily solves, so it was moot; only the
+    50-problems-per-job PRO_BATCH_CAP remains. /solve gained a daily+monthly
+    quota check (Promise.all, both queried before the Claude call so a
+    rejected request never pays for a generation) and returns
+    should_auto_fire_verification. /verify gained the CAS-taste gate
+    (skipped entirely for Pro and for each identity's one free auto-fire).
+  - getUserFromToken() (backend/supabase.js) rewritten from an unverified
+    local JWT payload decode to supabase.auth.getUser(token) — a real
+    signature verification. Found and fixed before requirePro was built on
+    top of it: an unverified 'sub' claim would have let anyone forge a token
+    claiming to be any user_id and read/spoof another user's Pro status,
+    which would have made every Pro gate in this brief spoofable. All 9
+    call sites (now async) updated, including /events which wasn't even an
+    async handler before.
+  - Frontend (frontend/src/app/page.tsx): BillingStatus type + billingStatus
+    state, fetched via fetchBillingStatus() on mount/auth-change and refreshed
+    after every /solve and /verify call. NEXT_PUBLIC_SHOW_BATCH_UI env flag
+    removed — showBatchUI is now `billingStatus?.isPro === true` (component
+    state, defaults to hidden while loading — same "absent, not hidden" rule,
+    now server-driven). hasSeenAdvancedVerification state removed entirely —
+    the auto-fire decision is read fresh from res.data.should_auto_fire_verification
+    after every /solve response, with zero client-side memory to disagree with
+    the server. advancedVerifUsed/ADVANCED_VERIF_FREE_LIMIT (client-side CAS
+    counter) removed — handleAdvancedVerification no longer pre-checks
+    anything; the server's 403 cas_taste_exceeded is what shows the upsell
+    gate. /solve's 429 (daily or monthly) surfaces a clean inline message
+    with an "Upgrade to Pro" link instead of the prior silent generic-error
+    path. "Upgrade to Pro" / "Manage billing" wired to real POST
+    /billing/checkout / POST /billing/portal with redirect; anonymous users
+    hitting a Pro gate are sent to sign in first (Checkout requires a JWT).
+  - **A pre-existing, project-wide finding surfaced by this brief's testing,
+    not caused by it:** the events table has never had a working GRANT for
+    service_role — neither SELECT nor INSERT — since it was built
+    (2026-06-05, v4.4.0-quick-wins). Every logEvent() call in this project's
+    history has been silently falling back to a local JSONL file
+    (backend/logs/events-fallback.jsonl, 262 entries as of this brief, every
+    one tagged "permission denied for table events") instead of reaching
+    Supabase. In production (Railway) that file lives in the container's
+    ephemeral filesystem and is wiped on redeploy — that historical data is
+    very likely unrecoverable. Fixed going forward by 008 (see above). A
+    second, related bug in this brief's own billing.js code (getDailyUsage/
+    getMonthlyUsage/getMonthlyFeatureUsage/hasUsedAutoFire not checking the
+    `error` field on their count queries) had been silently masking the same
+    class of failure as "0 used" / "not yet used" instead of surfacing it —
+    fixed in the same pass (see Principles & Learnings). eventLog.js's
+    writeFallback() now console.error's on every Supabase-write failure, not
+    only when the fallback file write itself also fails — the fallback path
+    is still fully non-blocking, just never invisible again.
+  - Test matrix (§5, all against real Stripe test-mode objects + a live
+    backend, not mocked): real checkout → active → isPro:true; real
+    cancellation → canceled → isPro:false, /batch/solve re-blocks the same
+    user, /sessions (history) still loads; invoice.payment_failed → past_due
+    → isPro:false, via a Stripe test clock (pm_card_chargeDeclined errors on
+    .attach() itself rather than at charge time — switched to removing the
+    default payment method before the renewal instead); bad signature → 400,
+    row unchanged; replaying a real event (including one made stale by real
+    intervening state changes) → rejected, row identical; daily quota seeded
+    to 14, 15th real solve succeeds, 16th → 429; monthly seeded to 119
+    (backdated >24h so the daily gate doesn't interfere), 120th succeeds,
+    121st → 429; auto-fire fires once (uncounted), a second solve for the
+    same identity confirms should_auto_fire_verification is now false (the
+    "reload" proof — no client state involved), 3 manual CAS-taste uses
+    succeed, 4th → 403, confirmed against the events table directly (exactly
+    3 billing.feature_taste_used rows, not 4).
+  - Two scenarios need a real browser and could not be run headless — added
+    to the founder's manual verification pass (already tracked from Phase 6a
+    for the magic-link click-through): (1) completing a Stripe Checkout /
+    Customer Portal hosted page end-to-end (both have no API to submit
+    programmatically; substituted with the equivalent API-driven Stripe
+    calls — pm_card_visa + subscriptions.create/.cancel — for automated
+    testing, which exercise the identical downstream webhook code path); (2)
+    startWedgeSequence's animation timing when auto-fire actually triggers —
+    timing was tuned assuming auto-fire fired once per page load; it's now
+    once per identity ever, and whether the animation still *feels* right on
+    a real trigger is a UI judgment call, not something verifiable headless.
+  - BUILD_VERSION bumped v5.0.0-production -> v5.1.0-stripe.
+  - Go-live checklist (founder-only, founder-executed — Claude Code prepares,
+    never touches live keys): swap to live-mode keys in platform env, create
+    the live-mode Product/Price, register the live webhook endpoint + secret,
+    run one real $12 checkout and immediately cancel it.
+
+🔲 Phase 6 — remaining deployment/monetization items (not in Phase 6b's scope)
+  - Production Supabase Auth redirect URL — still proposed, not applied
+    (tracked in Open Items, Phase 6a §4).
+  - Schema.org structured data + sitemap for public solve pages — deferred to
+    the share-permalinks brief (tracked in Open Items, Phase 6a).
+  - ToS at deployment (perpetual right to use verified problem statements as
+    canonical reference content) — not yet drafted or added.
+  - Pricing experiment: test $15/month after 30 days of conversion data —
+    explicitly out of this brief's scope ("no pricing experiments").
 
 🔲 Phase 7 — Interactive Mode (Full)
   Conversational follow-up on solved problems. UI already scaffolded
@@ -2684,6 +2837,42 @@ Phase 6a — Production Deployment (new)
     see Section 9 Phase 6a entry for the full inventory (names only).
   - Production Supabase Auth redirect URL: proposed (see Section 9), not yet
     applied — needs founder action in the Supabase dashboard.
+
+Phase 6b — Stripe + Server-Side Tier Enforcement (new)
+  - backend/stripeClient.js, backend/billing.js: new modules — see Section 9
+    Phase 6b entry for the full implementation (isPro rule, generic
+    per-feature taste meter, auto-fire-once-per-identity, requirePro).
+  - backend/migrations/006_billing_profiles.sql,
+    007_billing_profiles_grants.sql, 008_events_select_grant.sql: applied
+    and verified. billing_profiles is the sole Pro-status source of truth.
+  - backend/supabase.js getUserFromToken(): now async, calls
+    supabase.auth.getUser(token) — real signature verification, not an
+    unverified local decode. All 9 call sites in index.js updated to await it.
+  - backend/index.js: POST /billing/webhook (raw body, mounted before
+    express.json()), POST /billing/checkout, POST /billing/portal, GET
+    /billing/status. requirePro applied to /batch/extract and /batch/solve
+    (replacing isBatchAllowed()/BATCH_DEV_ALLOW, both removed). /solve gated
+    on daily+monthly quota (before the model call) and returns
+    should_auto_fire_verification. /verify gated on the CAS taste meter
+    (skipped for Pro and for the one free auto-fire per identity).
+  - backend/eventKinds.js: billing.checkout_created, billing.portal_created,
+    billing.subscription_synced, billing.webhook_rejected,
+    billing.webhook_exception, billing.feature_taste_used,
+    billing.quota_daily_reached, billing.quota_monthly_reached registered —
+    see Section 17.
+  - backend/eventLog.js: writeFallback() now console.error's on every
+    Supabase-write failure (previously silent unless the fallback file write
+    itself also failed) — see Section 9 Phase 6b entry for why this mattered.
+  - BUILD_VERSION: "v5.1.0-stripe"
+  - frontend/src/app/page.tsx: BillingStatus type, billingStatus state,
+    fetchBillingStatus(). hasSeenAdvancedVerification, advancedVerifUsed,
+    ADVANCED_VERIF_FREE_LIMIT, BATCH_UI_ENABLED (env const), and
+    isBatchAllowed-equivalent client logic all removed — no client-side
+    memory substitutes for any server-authoritative gate. showBatchUI derived
+    from billingStatus?.isPro. quotaError state + inline UI for /solve 429s.
+    handleUpgradeClick()/handleManageBilling() call POST /billing/checkout /
+    POST /billing/portal and redirect; wired to the Pro upsell gate and a new
+    sidebar "Upgrade to Pro" / "Manage billing" row.
 ```
 
 ## 11a. What Claude Code Should Never Do
@@ -2885,6 +3074,66 @@ Phase 6a — Production Deployment (new)
     (user reopened an existing session instead), or DEACTIVATE_SESSION (Home).
     "You can reopen any session at will AND start a new one at will" — both
     halves of the durable-session control model are now complete.
+18. Grants and RLS are separate Postgres privilege layers — a gated migration
+    that enables RLS and adds a policy is NOT sufficient for service_role (or
+    any role) to actually read/write a table; it also needs an explicit
+    `GRANT`. Discovered twice in Phase 6b on two different tables
+    (`billing_profiles`, then `events`) — RLS was configured correctly both
+    times, and the write/read still failed with "permission denied" until an
+    explicit `GRANT` was added. The gated-migration convention's "post-apply
+    verification" must therefore exercise the actual operation the code
+    performs (a real SELECT/INSERT via the real client), not just confirm the
+    table/column/policy exists via `information_schema` — a "PENDING APPLY"
+    migration that only checked schema existence would have shipped Phase 6b
+    completely non-functional despite every column check passing.
+19. Fire-and-forget/best-effort code paths must fail loudly, never silently.
+    A query or write that swallows its `error` and falls back to a default
+    (`count || 0`, a local file, etc.) without logging is indistinguishable
+    from "working correctly with zero usage" — exactly how 262 events across
+    this project's history were silently lost (eventLog.js's fallback path)
+    and how a missing GRANT on `events` almost shipped invisibly a second
+    time inside billing.js's own usage counters (`getDailyUsage`/
+    `getMonthlyUsage`/`getMonthlyFeatureUsage`/`hasUsedAutoFire` weren't
+    checking `error` at all). The fix is not to stop degrading gracefully —
+    non-blocking behavior for observability/counting failures is still
+    correct and matches this project's existing conventions — it's to always
+    `console.error` (or equivalent) before degrading, so the failure is
+    visible in server logs instead of invisible. Fail-open vs fail-closed
+    still depends on what's being protected: the free-tier usage counters
+    fail open (return 0 — a DB hiccup shouldn't block a legitimate free
+    user), but `hasUsedAutoFire` fails closed (treats an error as "already
+    used" — a DB hiccup should never grant a second uncounted free check).
+20. `getUserFromToken()` must cryptographically verify the JWT
+    (`supabase.auth.getUser(token)`), never locally decode the payload and
+    trust an unverified `sub` claim. This predates Phase 6b but only became
+    load-bearing once `requirePro` was built on top of it — an unverified
+    decode would have let anyone forge a token claiming to be any user_id and
+    read (or bypass) that user's Pro status, making every Pro gate in the
+    system spoofable regardless of how correct the billing logic itself was.
+21. A monthly per-feature "taste" allowance (CAS/advanced-verification being
+    the first instance) is implemented as a generic mechanism —
+    `FEATURE_LIMITS` registry + `checkFeatureTaste()`/`consumeFeatureTaste()`
+    keyed by `featureKey`, backed by one generic event kind
+    (`billing.feature_taste_used`) with `feature_key` in the payload — not a
+    bespoke counter and event kind per feature. A future metered feature
+    (e.g. a check diagnostic) adds one `FEATURE_LIMITS` entry and reuses both
+    functions with zero changes to the meter itself.
+22. The first-solve CAS/audit auto-fire is scoped **once per identity,
+    ever** — not page-session-scoped (the original implementation reset on
+    every reload). It reuses `solves.verified_via = 'auto_cas'` as its own
+    permanent marker: a solve's `verified_via` can only ever be set to
+    `'auto_cas'` once per identity, so "has this identity had their free
+    auto-fire" and "mark it used" are the same database write, with no new
+    column needed. `/verify` re-derives eligibility server-side independently
+    of `/solve`'s `should_auto_fire_verification` flag and never trusts the
+    client's `trigger` field for the gating decision (only for logging) —
+    otherwise a client could always send `trigger:'auto'` to dodge the taste
+    meter. For an anonymous identity this necessarily degrades to
+    per-session, since `anon_session_id` itself is sessionStorage-based and
+    rotates per tab — consistent with every other free-tier counter in this
+    codebase, not a special-cased leniency. Signing in after an anonymous
+    auto-fire carries the marker forward via the existing merge-session
+    re-own, so sign-up is never a way to claim a second free check.
 
 ---
 ## 12. Library & History (Locked)
@@ -3127,10 +3376,22 @@ Structured event log for failure modes and observability. Backbone for Phase 8 a
 Single `events` table in the same Supabase project as `solves`. Schema:
 id, created_at, kind, severity, correlation_id, user_id, session_id, build_version, payload (jsonb), message.
 RLS enabled, service_role only — no user-facing access to events.
+**RLS and table-level GRANTs are separate Postgres layers — RLS alone does
+not give service_role read/write access.** This table shipped without an
+explicit GRANT and silently had neither SELECT nor INSERT for service_role
+from 2026-06-05 (when it was built) until Phase 6b's
+`008_events_select_grant.sql` fixed it — every `logEvent()` call in that
+window fell back to a local file instead of reaching Supabase (see Section 9
+Phase 6b entry). Any future table on this project should have its actual
+read/write path exercised live before a gated migration is considered done,
+not just a column/policy existence check (Principles & Learnings #18).
 
 ### Module
 `backend/eventLog.js` exports `logEvent()` and `newCorrelationId()`.
-Fire-and-forget pattern. Failures fall back to `backend/logs/events-fallback.jsonl` (sync append).
+Fire-and-forget pattern. Failures fall back to `backend/logs/events-fallback.jsonl`
+(sync append) — `writeFallback()` also `console.error`s on every Supabase-write
+failure (not only if the fallback file write itself also fails), so a
+degradation to the fallback path is always visible in server logs, never silent.
 Never blocks the caller. Throws only on vocabulary violation.
 
 ### Vocabulary (locked)
@@ -3151,7 +3412,19 @@ Current kinds:
   session.reopened ✅ instrumented (POST /sessions/:id/access — deliberate session activation,
     bumps last_accessed_at, the recency-sidebar engagement signal)
 - Frontend: frontend.katex_render_fail, frontend.desmos_init_fail, frontend.sse_stream_break
-- Debug: debug.observation (testing-phase only, must be removed before Phase 6)
+- Billing (Phase 6b):
+  billing.checkout_created ✅ instrumented (POST /billing/checkout)
+  billing.portal_created ✅ instrumented (POST /billing/portal)
+  billing.subscription_synced ✅ instrumented (POST /billing/webhook — billing_profiles upserted)
+  billing.webhook_rejected ✅ instrumented (bad signature, or stale/out-of-order event)
+  billing.webhook_exception ✅ instrumented (uncaught exception processing a handled webhook event)
+  billing.feature_taste_used ✅ instrumented (generic per-feature monthly meter — feature_key in
+    payload identifies which feature, e.g. cas_taste; see billing.js FEATURE_LIMITS)
+  billing.quota_daily_reached ✅ instrumented (/solve — free-tier 15/day hit)
+  billing.quota_monthly_reached ✅ instrumented (/solve — free-tier 120/month hit)
+- Debug: debug.observation — removed. Every call site (the jpeg_bug_2026_05
+  diagnostic) was deleted and the kind unregistered in the Phase 6a §0
+  cleanup sweep; this vocabulary no longer includes it.
 
 ### Adding or removing kinds
 - Add: register in `eventKinds.js`, document here, then instrument call sites.
@@ -3197,8 +3470,11 @@ Prints recent events with aggregations by kind and severity.
   and the ~60% Tier-1 coverage gap need rethinking. Reopen trigger: free tier still
   reads as untrustworthy after living with the Option-B copy. (Also in
   STRATEGIC_DECISIONS.)
-- [SCHEDULED — Phase 6] First-solve CAS auto-fire is page-session-scoped (re-fires on
-  reload). Replaced by server-side per-user monthly limits at deployment.
+- [CLOSED — Phase 6b] First-solve CAS auto-fire was page-session-scoped (re-fired on
+  reload). Founder override on the originally-scheduled plan (server-side monthly
+  limits absorbing it): auto-fire is now its own mechanism, scoped once per identity
+  ever (not folded into the 3/month CAS taste meter), keyed off solves.verified_via
+  = 'auto_cas' — see Principles & Learnings #22 and Section 9 Phase 6b entry.
 - [CLOSED — Phase 6a §0] Cleanup sweep: all 5 debug.observation call sites (the
   jpeg_bug_2026_05 diagnostic — confirmed non-recurring) deleted; 'debug.observation'
   unregistered from eventKinds.js; dead /history/list endpoint removed from backend
@@ -3219,11 +3495,18 @@ Prints recent events with aggregations by kind and severity.
   assistant's environment. Founder must apply it directly before magic-link
   sign-in will work on production. Gated (Tier B) — do not apply without this
   being reviewed.
-- [OPEN — Phase 6a §5] Two smoke-run items were not independently verified: magic-
-  link sign-in end-to-end (needs a real inbox + browser click-through) and sidebar
-  recency UI behavior — no browser automation tool available in this environment.
-  Founder should spot-check both manually, ideally right after applying the §4
-  redirect URL above.
+- [OPEN — Phase 6a §5 + Phase 6b] Manual browser-verification checklist (no browser
+  automation tool available in this environment) — one pass covers all four:
+  (1) magic-link sign-in end-to-end (needs a real inbox + click-through, blocked on
+  the §4 redirect URL above being applied first); (2) sidebar recency UI behavior;
+  (3) completing a real Stripe Checkout / Customer Portal hosted page end-to-end
+  with a real card (4242 in test mode) — Phase 6b substituted the equivalent
+  API-driven Stripe calls to test the webhook code path headless, but the hosted
+  pages themselves (rendering, redirect back to the app, real card entry) were
+  never clicked through; (4) startWedgeSequence's animation timing when auto-fire
+  actually triggers — tuned assuming one auto-fire per page load, now once per
+  identity ever, and whether it still *feels* right on a real trigger is a UI
+  judgment call, not verifiable headless.
 - [OPEN — Phase 6a] Production finding, NOT fixed (out of brief scope — no feature
   work): a longer differentiation problem's model response was truncated by
   `max_tokens: 1200`, produced unparseable JSON, and degraded honestly to badge
@@ -3246,6 +3529,19 @@ Prints recent events with aggregations by kind and severity.
 - [OPEN — decision-sheet tier, check-mode sheet] Batch × Check: whether batch
   becomes "check my whole problem set" (discrepancy-first navigation already
   built fits this); scope decision.
+- [OPEN — Phase 6b, founder decision] The `events` table had no working GRANT for
+  service_role (neither SELECT nor INSERT) from 2026-06-05 through Phase 6b's fix
+  (008_events_select_grant.sql) — every `logEvent()` call in that window silently
+  fell back to a local JSONL file instead of reaching Supabase (262 entries,
+  backend/logs/events-fallback.jsonl). In production (Railway) that file is on the
+  container's ephemeral filesystem and is wiped on redeploy — this historical
+  observability data (session clustering signals, verify diagnostics, etc.) is very
+  likely unrecoverable. Fixed going forward; no attempt made to recover the past.
+  Founder call: worth an explicit write-off, or worth checking Railway's deploy
+  history / any surviving container filesystem snapshots before concluding it's
+  gone. Also worth a quick audit of whether any other table on this project has a
+  similar missing-GRANT gap that just hasn't been exercised yet (see Principles &
+  Learnings #18) — none currently suspected, but none were suspected here either.
 - [DONE — this brief] Repo docs folded to checking repositioning.
 
 ---
