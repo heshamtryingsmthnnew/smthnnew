@@ -3044,6 +3044,11 @@ app.get('/billing/status', async (req, res) => {
       isPro,
       status: profile?.status || null,
       current_period_end: profile?.current_period_end || null,
+      // Distinct from isPro on purpose: a canceled former-Pro user has a
+      // stripe_customer_id but isPro:false — the frontend uses this (not
+      // isPro) to decide "Manage billing" (Portal) vs "Upgrade to Pro"
+      // (Checkout), since the Portal is the right surface for them either way.
+      hasStripeCustomer: !!profile?.stripe_customer_id,
       solves: {
         daily: {
           used: dailyUsed,

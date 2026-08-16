@@ -99,6 +99,19 @@ type HistorySolve = {
   problem_kind: string | null;
 };
 
+// Phase 6b — shape of GET /billing/status. The single source of truth for
+// isPro + every free-tier gate point; no client-side counter substitutes for it.
+type QuotaMeter = { used: number; limit: number | null; remaining: number | null };
+type BillingStatus = {
+  isPro: boolean;
+  status: string | null;
+  current_period_end: string | null;
+  hasStripeCustomer: boolean;
+  solves: { daily: QuotaMeter; monthly: QuotaMeter };
+  features: { cas_taste: QuotaMeter };
+  auto_fire_available: boolean;
+};
+
 type BatchProblemStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
 
 type BatchProblem = {
@@ -121,8 +134,6 @@ type BatchModalStage = 'idle' | 'input' | 'review' | 'processing' | 'complete';
 
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
-// Dev flag — enables batch UI for local testing. Unset in production until Phase 6 wires real Pro flag.
-const BATCH_UI_ENABLED = process.env.NEXT_PUBLIC_SHOW_BATCH_UI === 'true';
 
 const MATH_EXAMPLES = [
   'x^2 + 5x + 6 = 0',
@@ -402,15 +413,16 @@ export default function Home() {
   const [showFormatHint, setShowFormatHint] = useState(false);
   const [mathKeyboardFlash, setMathKeyboardFlash] = useState(false);
   const [mathKeyboardOpen, setMathKeyboardOpen] = useState(false);
-  // Phase 5: replace with server-side counter tied to auth session
-  const [advancedVerifUsed, setAdvancedVerifUsed] = useState(0);
-  const ADVANCED_VERIF_FREE_LIMIT = 3;
-  // Auto-fire: first solve per page session triggers advanced verification automatically.
-  // Phase 5 replaces this with server-side per-user monthly limits.
-  const [hasSeenAdvancedVerification, setHasSeenAdvancedVerification] = useState(false);
   const [advancedVerifLoading, setAdvancedVerifLoading] = useState(false);
   const [advancedVerifResult, setAdvancedVerifResult] = useState<Artifact | null>(null);
   const [showAdvancedVerifGate, setShowAdvancedVerifGate] = useState(false);
+  // Phase 6b — server-authoritative billing status (isPro, quotas, CAS taste,
+  // auto-fire availability). No client-side memory of any of these substitutes
+  // for it; every gate point reads this fresh from GET /billing/status.
+  const [billingStatus, setBillingStatus] = useState<BillingStatus | null>(null);
+  const [quotaError, setQuotaError] = useState<string | null>(null);
+  const [upgradeLoading, setUpgradeLoading] = useState(false);
+  const [manageBillingLoading, setManageBillingLoading] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
   const [solveStage, setSolveStage] = useState<SolveStage>('idle');
   const solveStageRef = useRef<SolveStage>('idle');
@@ -484,6 +496,10 @@ export default function Home() {
   const verificationDetails = getVerificationDetails(artifact);
   const certaintyLabel = artifact ? getCertaintyLabel(artifact.verification.certainty) : null;
   const isActive = loading || !!artifact;
+  // Server-driven Pro check (Phase 6b) — replaces the old build-time
+  // NEXT_PUBLIC_SHOW_BATCH_UI env flag. Absent (not hidden) for non-Pro;
+  // defaults to hidden while billingStatus is still loading.
+  const showBatchUI = billingStatus?.isPro === true;
 
   // Clears the workspace (artifact, composer, panels, wedge state) without touching
   // session activation pointers — shared by handleReset (deactivates) and session
@@ -668,6 +684,21 @@ export default function Home() {
     }
   }, []);
 
+  // Phase 6b — GET /billing/status. Works for both authenticated (JWT) and
+  // anonymous (X-Session-Id) identities. Called on mount, on auth changes, and
+  // refreshed after any /solve or /verify call so the free-tier counters and
+  // isPro stay current without a full reload.
+  const fetchBillingStatus = useCallback(async (accessToken?: string | null) => {
+    try {
+      const headers: Record<string, string> = { 'X-Session-Id': getSessionId() };
+      if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`;
+      const res = await axios.get(`${API_URL}/billing/status`, { headers });
+      setBillingStatus(res.data as BillingStatus);
+    } catch (e) {
+      console.warn('[billing/status] fetch failed', e);
+    }
+  }, []);
+
   // Supabase auth state listener
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -675,6 +706,7 @@ export default function Home() {
       setUser(session?.user ?? null);
       // Fetch sessions for both authenticated and anonymous users
       fetchSessions(session?.access_token);
+      fetchBillingStatus(session?.access_token);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
@@ -693,6 +725,7 @@ export default function Home() {
           }
         }
         fetchSessions(session.access_token);
+        fetchBillingStatus(session.access_token);
         setShowAuthModal(false);
       }
       if (event === 'SIGNED_OUT') {
@@ -700,11 +733,12 @@ export default function Home() {
         dispatch({ type: 'SESSIONS_FETCH_SUCCESS', sessions: [], solves: [] });
         // Re-fetch anon sessions (if any survive sign-out)
         fetchSessions(null);
+        fetchBillingStatus(null);
       }
     });
 
     return () => subscription.unsubscribe();
-  }, [fetchSessions]);
+  }, [fetchSessions, fetchBillingStatus]);
 
   const loadHistoricalSolve = async (solveId: string) => {
     const { data } = await supabase.auth.getSession();
@@ -803,6 +837,46 @@ export default function Home() {
 
   const handleSignOut = async () => {
     await supabase.auth.signOut();
+  };
+
+  // Phase 6b — POST /billing/checkout requires a signed-in user (Stripe
+  // Customer is created against the account, not an anonymous session). An
+  // anonymous visitor hitting a Pro gate is sent to sign in first rather than
+  // silently failing; they land back on this same gate once authenticated.
+  const handleUpgradeClick = async () => {
+    if (!user) {
+      setShowAuthModal(true);
+      setAuthSent(false);
+      setAuthEmail('');
+      setAuthError(null);
+      return;
+    }
+    setUpgradeLoading(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const res = await axios.post(`${API_URL}/billing/checkout`, {}, {
+        headers: { Authorization: `Bearer ${sessionData.session?.access_token}` },
+      });
+      window.location.href = res.data.url;
+    } catch (err) {
+      console.error('[billing/checkout] failed', err);
+      setUpgradeLoading(false);
+    }
+  };
+
+  const handleManageBilling = async () => {
+    if (!user) return;
+    setManageBillingLoading(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const res = await axios.post(`${API_URL}/billing/portal`, {}, {
+        headers: { Authorization: `Bearer ${sessionData.session?.access_token}` },
+      });
+      window.location.href = res.data.url;
+    } catch (err) {
+      console.error('[billing/portal] failed', err);
+      setManageBillingLoading(false);
+    }
   };
 
   // Warn user if they try to leave while a batch is running
@@ -935,10 +1009,6 @@ export default function Home() {
   const doSolve = async () => {
     if (loading || !question.trim()) return;
 
-    // Auto-fire advanced verification on the first solve of this page session.
-    // Does NOT count toward the manual-use limit (advancedVerifUsed unchanged).
-    const shouldAutoFire = !hasSeenAdvancedVerification;
-
     // Optimistic insert — pending row appears with no perceptible delay
     const nonce = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const rawInputPreview = question.length > 80 ? question.slice(0, 80) + '…' : question;
@@ -961,6 +1031,7 @@ export default function Home() {
     setGraphOpen(false);
     setShowStickyBar(false);
     setRevalidationNote(null);
+    setQuotaError(null);
     // Reset wedge animation state for new solve
     wedgeTimersRef.current.forEach(clearTimeout);
     wedgeTimersRef.current = [];
@@ -971,7 +1042,6 @@ export default function Home() {
     setWedgeShowHeader(false);
     pendingAdvancedResult.current = null;
     advancedResultReady.current = false;
-    // advancedVerifUsed intentionally not reset — persists across solves
 
     // Start progress stages
     const setStage = (s: SolveStage) => { setSolveStage(s); solveStageRef.current = s; };
@@ -1042,8 +1112,13 @@ export default function Home() {
         dispatch({ type: 'SOLVE_FAILED', nonce });
       }
 
-      if (shouldAutoFire && solveArtifact) {
-        setHasSeenAdvancedVerification(true);
+      // should_auto_fire_verification is read fresh from this response every
+      // time — no client-side memory of whether auto-fire has run before.
+      // The server independently re-derives eligibility again inside /verify
+      // itself (see backend/index.js), so this flag only decides whether to
+      // fire the wedge animation optimistically; it is never trusted as the
+      // gating decision on its own.
+      if (res.data.should_auto_fire_verification && solveArtifact) {
         requestAnimationFrame(() => startWedgeSequence());
 
         const verifyPayload = {
@@ -1085,12 +1160,30 @@ export default function Home() {
             cas: { verdict: 'unavailable', wolfram_result: null, expression_checked: null, used: true },
           };
           advancedResultReady.current = true;
+        }).finally(() => {
+          // auto_fire_available flips after this; refresh so the sidebar/
+          // upsell gate reflect it without waiting for the next full status poll.
+          fetchBillingStatus(sessionData.session?.access_token);
         });
       }
+
+      // Daily/monthly counters just moved — refresh so any visible quota UI
+      // (none yet renders a live number, but this keeps state current for
+      // when it does) reflects the solve that just happened.
+      fetchBillingStatus(sessionData.session?.access_token);
     } catch (err) {
       solveTimersRef.current.forEach(clearTimeout);
       solveTimersRef.current = [];
       setStage('idle');
+      if (axios.isAxiosError(err) && err.response?.status === 429) {
+        const reason = err.response.data?.reason;
+        setQuotaError(
+          err.response.data?.error ||
+          (reason === 'monthly_quota_reached'
+            ? "You've reached this month's solve limit on the free plan."
+            : "You've reached today's solve limit on the free plan.")
+        );
+      }
       console.error(err);
       artifactRef.current = null;
       setArtifact(null);
@@ -1222,8 +1315,16 @@ export default function Home() {
       pendingAdvancedResult.current = mergedArtifact;
       advancedResultReady.current = true;
     } catch (err) {
-      console.error('[Advanced Verification]', err);
-      // Reset wedge on error
+      // Server-authoritative CAS taste gate (Phase 6b) — this is the only
+      // place the monthly limit is enforced. No client-side counter decides
+      // whether to attempt the call; we always try, and react to a 403 here.
+      if (axios.isAxiosError(err) && err.response?.status === 403 && err.response.data?.reason === 'cas_taste_exceeded') {
+        setShowAdvancedVerifGate(true);
+      } else {
+        console.error('[Advanced Verification]', err);
+      }
+      // Reset wedge on error (including the taste-exceeded case — the wedge
+      // animation shouldn't play through to a result that never arrived)
       wedgeTimersRef.current.forEach(clearTimeout);
       wedgeTimersRef.current = [];
       setWedgePhase('idle');
@@ -1235,20 +1336,21 @@ export default function Home() {
       advancedResultReady.current = false;
     } finally {
       setAdvancedVerifLoading(false);
+      // cas_taste (and possibly auto_fire_available) just changed server-side.
+      const { data: sessionData } = await supabase.auth.getSession();
+      fetchBillingStatus(sessionData.session?.access_token);
     }
   };
 
   const handleAdvancedVerification = () => {
-    if (advancedVerifUsed >= ADVANCED_VERIF_FREE_LIMIT) {
-      setShowAdvancedVerifGate(true);
-    } else {
-      setAdvancedVerifFired(true);
-      setAdvancedVerifUsed((prev) => prev + 1);
-      advancedResultReady.current = false;
-      pendingAdvancedResult.current = null;
-      startWedgeSequence();
-      runAdvancedVerification();
-    }
+    // No client-side pre-check against a local counter — the server is the
+    // sole authority on the monthly taste limit (runAdvancedVerification's
+    // catch handles the 403 by showing the upsell gate).
+    setAdvancedVerifFired(true);
+    advancedResultReady.current = false;
+    pendingAdvancedResult.current = null;
+    startWedgeSequence();
+    runAdvancedVerification();
   };
 
   const handleSuggestion = (action: string) => {
@@ -1610,7 +1712,7 @@ export default function Home() {
             {sidebarOpen && <span>Home</span>}
           </button>
 
-          {BATCH_UI_ENABLED && (
+          {showBatchUI && (
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); openBatchModal(); }}
@@ -1630,7 +1732,7 @@ export default function Home() {
         {sidebarOpen && <div className="flex-shrink-0 my-4 border-t border-white/[0.08]" />}
 
         {/* Batch indicator (flex-shrink-0, conditional) */}
-        {BATCH_UI_ENABLED && sidebarOpen && (batchStage === 'processing' || batchStage === 'complete') && (
+        {showBatchUI && sidebarOpen && (batchStage === 'processing' || batchStage === 'complete') && (
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); setShowBatchResults(true); }}
@@ -1763,6 +1865,36 @@ export default function Home() {
 
         {/* Bottom items (flex-shrink-0 — no mt-auto; sessions flex-1 pushes these down naturally) */}
         <div className="flex-shrink-0 space-y-1 border-t border-white/[0.06] pt-3">
+          {/* Phase 6b — deliberately OUTSIDE the user?/: branch below, so it's
+              visible to anonymous visitors too (most first-time traffic).
+              Anonymous click -> handleUpgradeClick opens sign-in first, then
+              reaches Checkout. billingStatus null while still loading — the
+              row is absent until it resolves rather than flashing the wrong
+              state. hasStripeCustomer (not isPro) decides Manage vs Upgrade,
+              since a canceled former-Pro user still has a customer_id and
+              should land on the Portal, not Checkout. */}
+          {billingStatus && (
+            <div className={`${sidebarOpen ? 'px-3' : 'px-0'}`}>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); billingStatus.hasStripeCustomer ? handleManageBilling() : handleUpgradeClick(); }}
+                disabled={manageBillingLoading || upgradeLoading}
+                className={`flex w-full items-center rounded-md py-2 text-[14px] text-zinc-500 transition-colors hover:bg-white/[0.03] hover:text-zinc-300 ${sidebarOpen ? 'gap-3' : 'justify-center'}`}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="1" y="4" width="22" height="16" rx="2" />
+                  <line x1="1" y1="10" x2="23" y2="10" />
+                </svg>
+                {sidebarOpen && (
+                  <span>
+                    {manageBillingLoading || upgradeLoading
+                      ? 'Redirecting…'
+                      : billingStatus.hasStripeCustomer ? 'Manage billing' : 'Upgrade to Pro'}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
           {user ? (
             <div className={`${sidebarOpen ? 'px-3' : 'px-0'}`}>
               {sidebarOpen && (
@@ -2374,24 +2506,25 @@ export default function Home() {
                   <p className="mt-2 text-[12px] text-zinc-500">External check unavailable for this expression.</p>
                 )}
 
-                {/* Pro upsell gate */}
+                {/* Pro upsell gate — shown on the server's 403 cas_taste_exceeded, not a client-computed threshold */}
                 {showAdvancedVerifGate && (
                   <div className="mt-4 rounded-[20px] border border-white/[0.1] bg-zinc-900 px-5 py-5">
                     <div className="text-sm font-medium text-white">Advanced verification</div>
                     <p className="mt-2 text-sm text-zinc-400">
-                      You&apos;ve used your {ADVANCED_VERIF_FREE_LIMIT} free checks this month.
+                      You&apos;ve used your {billingStatus?.features.cas_taste.limit ?? 3} free checks this month.
                     </p>
                     <p className="mt-1 text-sm text-zinc-400">
                       Pro includes unlimited advanced verification, CAS-powered checks, and full solve history.
                     </p>
                     <div className="mt-4 flex items-center gap-3">
-                      {/* Phase 5: replace with Stripe checkout URL */}
-                      <a
-                        href="#"
-                        className="rounded-full bg-emerald-600 px-5 py-2 text-sm font-medium text-white transition hover:bg-emerald-500"
+                      <button
+                        type="button"
+                        onClick={handleUpgradeClick}
+                        disabled={upgradeLoading}
+                        className="rounded-full bg-emerald-600 px-5 py-2 text-sm font-medium text-white transition hover:bg-emerald-500 disabled:opacity-60"
                       >
-                        Upgrade to Pro — $12/month
-                      </a>
+                        {upgradeLoading ? 'Redirecting…' : 'Upgrade to Pro — $12/month'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => setShowAdvancedVerifGate(false)}
@@ -2846,6 +2979,16 @@ export default function Home() {
         {extractError && (
           <p className="mt-2 px-1 text-[12px] text-zinc-500">{extractError}</p>
         )}
+
+        {/* Free-tier daily/monthly solve quota — server-authoritative (429 from /solve) */}
+        {quotaError && (
+          <p className="mt-2 px-1 text-[12px] text-zinc-500">
+            {quotaError}{' '}
+            <button type="button" onClick={handleUpgradeClick} className="text-zinc-300 underline transition hover:text-white">
+              Upgrade to Pro
+            </button>
+          </p>
+        )}
       </div>
 
       {/* Graph Popover — floating top-right, does not push content */}
@@ -2957,7 +3100,7 @@ export default function Home() {
 
       {/* Batch modal — Stages: input, review — Pro-only */}
       <AnimatePresence>
-        {BATCH_UI_ENABLED && (batchStage === 'input' || batchStage === 'review') && (
+        {showBatchUI && (batchStage === 'input' || batchStage === 'review') && (
           <motion.div
             key="batch-backdrop"
             initial={{ opacity: 0 }}
@@ -3159,7 +3302,7 @@ export default function Home() {
 
       {/* Batch result view — Pro-only */}
       <AnimatePresence>
-        {BATCH_UI_ENABLED && showBatchResults && (batchStage === 'processing' || batchStage === 'complete') && (
+        {showBatchUI && showBatchResults && (batchStage === 'processing' || batchStage === 'complete') && (
           <motion.div
             key="batch-results"
             initial={{ opacity: 0 }}
