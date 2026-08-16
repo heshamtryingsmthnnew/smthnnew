@@ -3134,6 +3134,21 @@ Phase 6b — Stripe + Server-Side Tier Enforcement (new)
     codebase, not a special-cased leniency. Signing in after an anonymous
     auto-fire carries the marker forward via the existing merge-session
     re-own, so sign-up is never a way to claim a second free check.
+23. Both deploy platforms need an explicit monorepo Root Directory setting, and
+    an empty/wrong one fails silently in different ways per platform, not
+    loudly. Vercel with an empty Root Directory fails the build outright ("No
+    Next.js version detected") — visible immediately. Railway with an empty
+    Root Directory is worse: Railway's "Redeploy" button just restarts the
+    last successfully built image rather than re-pulling from git, so after
+    pushing v5.1.0-stripe the service kept silently serving v5.0.0-production
+    with zero error surfaced anywhere — only caught by directly curling
+    `/health` and noticing the build_version hadn't moved. A fresh "Deploy"
+    (not "Redeploy") then failed loudly with Railpack's real error ("No start
+    command detected") once it actually tried to build from repo root instead
+    of `backend/`. Lesson: after any push meant to reach production, verify
+    the actual deployed `build_version` via `/health` (or equivalent) rather
+    than trusting a dashboard's green "Ready"/"Active" status — a stale
+    redeploy can look identical to a fresh one in the UI.
 
 ---
 ## 12. Library & History (Locked)
@@ -3496,17 +3511,25 @@ Prints recent events with aggregations by kind and severity.
   sign-in will work on production. Gated (Tier B) — do not apply without this
   being reviewed.
 - [OPEN — Phase 6a §5 + Phase 6b] Manual browser-verification checklist (no browser
-  automation tool available in this environment) — one pass covers all four:
+  automation tool available in this environment) — remaining three:
   (1) magic-link sign-in end-to-end (needs a real inbox + click-through, blocked on
   the §4 redirect URL above being applied first); (2) sidebar recency UI behavior;
-  (3) completing a real Stripe Checkout / Customer Portal hosted page end-to-end
-  with a real card (4242 in test mode) — Phase 6b substituted the equivalent
-  API-driven Stripe calls to test the webhook code path headless, but the hosted
-  pages themselves (rendering, redirect back to the app, real card entry) were
-  never clicked through; (4) startWedgeSequence's animation timing when auto-fire
-  actually triggers — tuned assuming one auto-fire per page load, now once per
-  identity ever, and whether it still *feels* right on a real trigger is a UI
-  judgment call, not verifiable headless.
+  (4) startWedgeSequence's animation timing when auto-fire actually triggers —
+  tuned assuming one auto-fire per page load, now once per identity ever, and
+  whether it still *feels* right on a real trigger is a UI judgment call, not
+  verifiable headless.
+  [CLOSED — 2026-08-16] (3) Stripe Checkout completed end-to-end on the deployed
+  production URL (ergo-frontend-mu.vercel.app) with a real browser + test card
+  4242, in Stripe's live test-mode dashboard. Confirmed via direct Supabase query:
+  billing_profiles row for the founder's account shows status:'active', real
+  cus_.../sub_... IDs, current_period_end ~1 month out, updated_at matching the
+  checkout timestamp — full chain (Checkout page -> webhook -> Supabase write)
+  verified live in production, not just headless/API-driven. Also surfaced and
+  fixed two unrelated monorepo deploy-config gaps during this pass: Vercel's
+  Root Directory was empty (must be `frontend`) and Railway's Root Directory was
+  unset (must be `backend`) — both services were building/scanning the repo root
+  instead of their actual app subdirectory, silently serving stale builds
+  (Railway kept running v5.0.0-production after the push) until set.
 - [OPEN — Phase 6a] Production finding, NOT fixed (out of brief scope — no feature
   work): a longer differentiation problem's model response was truncated by
   `max_tokens: 1200`, produced unparseable JSON, and degraded honestly to badge
