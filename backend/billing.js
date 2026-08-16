@@ -6,6 +6,7 @@
 
 const { supabase } = require('./supabase');
 const { getUserFromToken } = require('./supabase');
+const { logEvent } = require('./eventLog');
 
 const PRO_STATUSES = ['active', 'trialing'];
 const CLOCK_SKEW_GRACE_MS = 24 * 60 * 60 * 1000; // 1 day, per brief decision #2
@@ -163,6 +164,121 @@ async function ensureBillingProfileCustomer({ userId, customerId }) {
   invalidateBillingProfileCache(userId);
 }
 
+// ---- Free-tier server-authoritative quotas ----
+
+const FREE_DAILY_SOLVE_LIMIT = 15;
+const FREE_MONTHLY_SOLVE_LIMIT = 120;
+
+// Free-tier daily solve count — shared by /solve (new gate, this brief) and
+// /batch/solve is Pro-only so it never calls this. Counts solves rows in the
+// last 24h for this identity (user_id if authenticated, else anon_session_id).
+async function getDailyUsage(userId, anonSessionId) {
+  const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  let query = supabase.from('solves').select('id', { count: 'exact', head: true }).gte('created_at', cutoff);
+  if (userId) query = query.eq('user_id', userId);
+  else if (anonSessionId) query = query.eq('anon_session_id', anonSessionId);
+  else return 0;
+  const { count } = await query;
+  return count || 0;
+}
+
+function startOfCurrentUtcMonth() {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+}
+
+// Free-tier monthly solve count — same counting pattern as getDailyUsage
+// (query the solves table directly, since solves are already tracked there;
+// no need to double-log to events), just with a calendar-month cutoff
+// instead of a rolling 24h one.
+async function getMonthlyUsage(userId, anonSessionId) {
+  const cutoff = startOfCurrentUtcMonth();
+  let query = supabase.from('solves').select('id', { count: 'exact', head: true }).gte('created_at', cutoff);
+  if (userId) query = query.eq('user_id', userId);
+  else if (anonSessionId) query = query.eq('anon_session_id', anonSessionId);
+  else return 0;
+  const { count } = await query;
+  return count || 0;
+}
+
+// ---- Generic per-feature monthly taste meter ----
+// Not CAS-specific. A future metered free-tier feature (e.g. a check
+// diagnostic) registers a limit here and calls checkFeatureTaste /
+// consumeFeatureTaste with its own featureKey — no changes to the meter
+// itself. Usage is counted via a single generic event kind
+// ('billing.feature_taste_used') with feature_key in the payload, rather
+// than one event kind per feature — eventKinds.js's vocabulary is a fixed,
+// pre-registered set, so a dynamic kind-per-feature isn't an option.
+const FEATURE_LIMITS = {
+  cas_taste: 3, // Advanced Verification / Cross-method audit, free tier
+};
+
+function getFeatureLimit(featureKey) {
+  const limit = FEATURE_LIMITS[featureKey];
+  if (!Number.isFinite(limit)) {
+    throw new Error(`[billing] Unknown feature key: "${featureKey}". Register it in billing.js FEATURE_LIMITS.`);
+  }
+  return limit;
+}
+
+async function getMonthlyFeatureUsage(featureKey, userId, anonSessionId) {
+  const cutoff = startOfCurrentUtcMonth();
+  let query = supabase
+    .from('events')
+    .select('id', { count: 'exact', head: true })
+    .eq('kind', 'billing.feature_taste_used')
+    .contains('payload', { feature_key: featureKey })
+    .gte('created_at', cutoff);
+  if (userId) query = query.eq('user_id', userId);
+  else if (anonSessionId) query = query.eq('session_id', anonSessionId);
+  else return 0;
+  const { count } = await query;
+  return count || 0;
+}
+
+// Read-only: how many of this identity's monthly taste slots for featureKey
+// remain. Does not consume anything — call consumeFeatureTaste separately
+// once the caller has decided to actually use a slot.
+async function checkFeatureTaste(featureKey, { userId, anonSessionId }) {
+  const limit = getFeatureLimit(featureKey);
+  const used = await getMonthlyFeatureUsage(featureKey, userId, anonSessionId);
+  return { used, limit, remaining: Math.max(0, limit - used), exceeded: used >= limit };
+}
+
+// Fire-and-forget: records that a taste slot was spent. Call only after
+// checkFeatureTaste confirmed a slot was available and the caller is
+// actually proceeding with the metered action.
+function consumeFeatureTaste({ featureKey, userId, anonSessionId, correlationId, buildVersion, extra }) {
+  logEvent({
+    kind: 'billing.feature_taste_used',
+    severity: 'info',
+    correlationId: correlationId || null,
+    userId: userId || null,
+    sessionId: anonSessionId || null,
+    buildVersion: buildVersion || null,
+    payload: { feature_key: featureKey, ...(extra || {}) },
+    message: `Free-tier taste slot consumed: ${featureKey}`,
+  });
+}
+
+// ---- First-solve CAS/audit auto-fire — once per identity, ever ----
+// Reuses solves.verified_via as its own permanent marker: 'auto_cas' can only
+// ever be written once per identity (see index.js /verify), so "has this
+// identity already had their free auto-fire" and "mark it used" are the same
+// column — no separate tracking table/column needed. Survives page reloads,
+// unlike the previous page-session-scoped React state.
+async function hasUsedAutoFire(userId, anonSessionId) {
+  let query = supabase
+    .from('solves')
+    .select('id', { count: 'exact', head: true })
+    .eq('verified_via', 'auto_cas');
+  if (userId) query = query.eq('user_id', userId);
+  else if (anonSessionId) query = query.eq('anon_session_id', anonSessionId);
+  else return true; // no identity at all — never grant the freebie to an unidentifiable caller
+  const { count } = await query;
+  return (count || 0) > 0;
+}
+
 // ---- requirePro middleware ----
 // Applied to every Pro-only surface (batch, and left ready for
 // collections/export when they ship). Reads billing_profiles only —
@@ -189,6 +305,9 @@ async function requirePro(req, res, next) {
 module.exports = {
   PRO_STATUSES,
   CLOCK_SKEW_GRACE_MS,
+  FREE_DAILY_SOLVE_LIMIT,
+  FREE_MONTHLY_SOLVE_LIMIT,
+  FEATURE_LIMITS,
   computeIsPro,
   getBillingProfile,
   invalidateBillingProfileCache,
@@ -197,5 +316,12 @@ module.exports = {
   resolveUserIdForSubscription,
   upsertBillingProfileFromSubscription,
   ensureBillingProfileCustomer,
+  getDailyUsage,
+  getMonthlyUsage,
+  getFeatureLimit,
+  getMonthlyFeatureUsage,
+  checkFeatureTaste,
+  consumeFeatureTaste,
+  hasUsedAutoFire,
   requirePro,
 };

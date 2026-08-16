@@ -47,6 +47,9 @@ const EVENT_KINDS = Object.freeze({
   'billing.subscription_synced': 'Webhook upserted billing_profiles from an authoritative Stripe subscription object',
   'billing.webhook_rejected':   'Webhook event rejected: bad signature, or stale/out-of-order event (idempotency)',
   'billing.webhook_exception':  'Uncaught exception while processing a handled webhook event (500 returned so Stripe retries)',
+  'billing.feature_taste_used': 'Free-tier user consumed a monthly taste slot for a metered feature (payload.feature_key identifies which — see billing.js FEATURE_LIMITS)',
+  'billing.quota_daily_reached': 'Free-tier user hit the 15-solves/day server-side quota',
+  'billing.quota_monthly_reached': 'Free-tier user hit the 120-solves/month server-side quota',
 });
 
 // Kinds a client is allowed to submit via POST /events. Every other kind is

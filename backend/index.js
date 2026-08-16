@@ -14,7 +14,9 @@ const { FRONTEND_EMITTABLE_KINDS } = require('./eventKinds');
 const { stripe } = require('./stripeClient');
 const {
   computeIsPro, getBillingProfile, ensureBillingProfileCustomer,
-  upsertBillingProfileFromSubscription, requirePro,
+  upsertBillingProfileFromSubscription, getDailyUsage, getMonthlyUsage,
+  checkFeatureTaste, consumeFeatureTaste, hasUsedAutoFire,
+  requirePro, FREE_DAILY_SOLVE_LIMIT, FREE_MONTHLY_SOLVE_LIMIT,
 } = require('./billing');
 
 const upload = multer({
@@ -1945,6 +1947,64 @@ app.post('/solve', async (req, res) => {
     return res.status(400).json({ error: 'No question provided' });
   }
 
+  // Identity + Pro status, resolved once and reused for the rest of the handler
+  // (insertSolve below). Free-tier server-authoritative daily + monthly quotas
+  // (Phase 6b) — checked before the model call so a request that will be
+  // rejected never pays for a Claude generation. Pro is unlimited on both.
+  const authHeader = req.headers['authorization'] || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const user = token ? await getUserFromToken(token) : null;
+  const anonSessionId = req.headers['x-session-id'] || null;
+  const isPro = user ? computeIsPro(await getBillingProfile(user.id)) : false;
+
+  if (!isPro) {
+    const [dailyUsed, monthlyUsed] = await Promise.all([
+      getDailyUsage(user?.id || null, anonSessionId),
+      getMonthlyUsage(user?.id || null, anonSessionId),
+    ]);
+
+    if (dailyUsed >= FREE_DAILY_SOLVE_LIMIT) {
+      logEvent({
+        kind: 'billing.quota_daily_reached',
+        severity: 'info',
+        userId: user?.id || null,
+        sessionId: anonSessionId,
+        buildVersion: BUILD_VERSION,
+        payload: { used: dailyUsed, limit: FREE_DAILY_SOLVE_LIMIT },
+        message: 'Free-tier daily solve quota reached',
+      });
+      return res.status(429).json({
+        error: `You've reached today's ${FREE_DAILY_SOLVE_LIMIT}-solve limit on the free plan.`,
+        reason: 'daily_quota_reached',
+        quota: { used: dailyUsed, limit: FREE_DAILY_SOLVE_LIMIT },
+      });
+    }
+
+    if (monthlyUsed >= FREE_MONTHLY_SOLVE_LIMIT) {
+      logEvent({
+        kind: 'billing.quota_monthly_reached',
+        severity: 'info',
+        userId: user?.id || null,
+        sessionId: anonSessionId,
+        buildVersion: BUILD_VERSION,
+        payload: { used: monthlyUsed, limit: FREE_MONTHLY_SOLVE_LIMIT },
+        message: 'Free-tier monthly solve quota reached',
+      });
+      return res.status(429).json({
+        error: `You've reached this month's ${FREE_MONTHLY_SOLVE_LIMIT}-solve limit on the free plan.`,
+        reason: 'monthly_quota_reached',
+        quota: { used: monthlyUsed, limit: FREE_MONTHLY_SOLVE_LIMIT },
+      });
+    }
+  }
+
+  // First-solve CAS/audit auto-fire eligibility (once per identity, ever —
+  // not page-session-scoped). Computed now, before this solve is logged, so
+  // it only sees PRIOR solves. Threaded into the /solve response; /verify
+  // independently re-derives the same thing server-side rather than trusting
+  // whatever the frontend echoes back (see /verify below).
+  const shouldAutoFireVerification = !(await hasUsedAutoFire(user?.id || null, anonSessionId));
+
   const question = sanitizeCommonTypos(rawInput);
   const hadTypos = question !== String(rawInput).trim();
   const isMixedProse = detectMixedProseInput(question);
@@ -2274,10 +2334,6 @@ Mode: physics`;
       auditResult: null,
     });
 
-    const authHeader = req.headers['authorization'] || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-    const user = token ? await getUserFromToken(token) : null;
-    const anonSessionId = req.headers['x-session-id'] || null;
     const activeSessionId = req.body?.active_session_id || null;
     const forceNew = !!req.body?.force_new;
 
@@ -2312,6 +2368,7 @@ Mode: physics`;
       cluster_session_id: solveRow?.cluster_session_id || null,
       created_at: solveRow?.created_at || null,
       session: solveRow?.session || null,
+      should_auto_fire_verification: shouldAutoFireVerification,
       answer,
       verificationStatus: verification.status,
       verificationDetails: verification.details || verification.meta || null,
@@ -2356,7 +2413,6 @@ app.post('/verify', async (req, res) => {
   const correlationId = correlation_id || null;
   const safeMode = mode === 'physics' ? 'physics' : 'math';
   const solveId = solve_id || null;
-  const verifiedVia = trigger === 'auto' ? 'auto_cas' : 'user_cas';
 
   // Owner identity — same pattern as /sessions/:id/access. Used only to gate the
   // persistence write below; the verdict itself is computed and returned regardless.
@@ -2364,6 +2420,41 @@ app.post('/verify', async (req, res) => {
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
   const user = token ? await getUserFromToken(token) : null;
   const anonSessionId = req.headers['x-session-id'] || null;
+  const isPro = user ? computeIsPro(await getBillingProfile(user.id)) : false;
+
+  // Free auto-fire eligibility is decided server-side, never from the
+  // client's `trigger` field — a client could otherwise just always send
+  // trigger:'auto' to dodge the monthly taste meter below. `trigger` is kept
+  // only for the taste-consumption log payload (client intent, for
+  // debugging/analytics), not for any gating decision.
+  const isFreeAutoFire = !(await hasUsedAutoFire(user?.id || null, anonSessionId));
+  const verifiedVia = isFreeAutoFire ? 'auto_cas' : 'user_cas';
+
+  // Free-tier CAS/audit monthly taste (Phase 6b — replaces the removed
+  // page-session-scoped auto-fire; this endpoint is now user-invoked only,
+  // except for each identity's one lifetime free auto-fire above, which is
+  // never counted against the taste meter). Pro is unlimited. A taste slot
+  // is consumed per invocation, regardless of the verdict CAS/the audit
+  // returns — matches the prior client-side UX where advancedVerifUsed
+  // incremented on every button click.
+  if (!isPro && !isFreeAutoFire) {
+    const taste = await checkFeatureTaste('cas_taste', { userId: user?.id || null, anonSessionId });
+    if (taste.exceeded) {
+      return res.status(403).json({
+        error: `You've used your ${taste.limit} free Advanced Verification checks this month.`,
+        reason: 'cas_taste_exceeded',
+        cas_taste: { used: taste.used, limit: taste.limit },
+      });
+    }
+    consumeFeatureTaste({
+      featureKey: 'cas_taste',
+      userId: user?.id || null,
+      anonSessionId,
+      correlationId,
+      buildVersion: BUILD_VERSION,
+      extra: { mode: safeMode, client_trigger: trigger || null },
+    });
+  }
 
   const persist = (mergedArtifact) => {
     if (!solveId || !mergedArtifact || (!user && !anonSessionId)) return;
@@ -2940,11 +3031,40 @@ app.get('/billing/status', async (req, res) => {
   try {
     const profile = user ? await getBillingProfile(user.id) : null;
     const isPro = computeIsPro(profile);
+    const identity = { userId: user?.id || null, anonSessionId };
+
+    const [dailyUsed, monthlyUsed, casTaste, autoFireUsed] = await Promise.all([
+      getDailyUsage(identity.userId, identity.anonSessionId),
+      getMonthlyUsage(identity.userId, identity.anonSessionId),
+      isPro ? Promise.resolve({ used: 0, limit: null, remaining: null }) : checkFeatureTaste('cas_taste', identity),
+      hasUsedAutoFire(identity.userId, identity.anonSessionId),
+    ]);
 
     res.json({
       isPro,
       status: profile?.status || null,
       current_period_end: profile?.current_period_end || null,
+      solves: {
+        daily: {
+          used: dailyUsed,
+          limit: isPro ? null : FREE_DAILY_SOLVE_LIMIT,
+          remaining: isPro ? null : Math.max(0, FREE_DAILY_SOLVE_LIMIT - dailyUsed),
+        },
+        monthly: {
+          used: monthlyUsed,
+          limit: isPro ? null : FREE_MONTHLY_SOLVE_LIMIT,
+          remaining: isPro ? null : Math.max(0, FREE_MONTHLY_SOLVE_LIMIT - monthlyUsed),
+        },
+      },
+      // Generic per-feature meter, keyed by feature. Add a key here (no shape
+      // change) as future metered features register in billing.js FEATURE_LIMITS.
+      features: {
+        cas_taste: isPro
+          ? { used: 0, limit: null, remaining: null }
+          : { used: casTaste.used, limit: casTaste.limit, remaining: casTaste.remaining },
+      },
+      // Once per identity, ever — not reset by GET /billing/status being called.
+      auto_fire_available: !autoFireUsed,
     });
   } catch (err) {
     console.error('[billing/status] error:', err.message);
@@ -3162,10 +3282,9 @@ app.post('/sessions/:id/access', async (req, res) => {
 });
 
 // ---- /batch/extract — parse text or document into array of problems ----
-app.post('/batch/extract', batchUpload.single('file'), async (req, res) => {
-  if (!isBatchAllowed(req)) {
-    return res.status(403).json({ error: 'Batch solve requires Pro.' });
-  }
+// requirePro runs before multer parses the upload — an unauthorized request
+// never pays the cost of buffering a file it isn't allowed to submit.
+app.post('/batch/extract', requirePro, batchUpload.single('file'), async (req, res) => {
   const { mode, text } = req.body;
   const file = req.file;
 
@@ -3251,61 +3370,23 @@ app.post('/batch/extract', batchUpload.single('file'), async (req, res) => {
 });
 
 // ---- /batch/solve — SSE streaming batch solve ----
+// Server-side per-job cap. Daily-solve quota does not apply here: batch is
+// Pro-only (requirePro below) and Pro has unlimited daily solves — see
+// billing.js FREE_DAILY_SOLVE_LIMIT / CLAUDE.md §8. Each batch problem is
+// still logged as its own solves row (existing rule, unchanged).
 const PRO_BATCH_CAP = 50;
-const DAILY_QUOTA = 15;
 
-/**
- * Batch gate — returns true if the request is allowed to use batch endpoints.
- *
- * Phase 6 will replace this with a real Pro flag check on the user record.
- * For now: dev env flag bypasses, all other requests rejected.
- *
- * Tested locally by setting BATCH_DEV_ALLOW=true in backend/.env.
- */
-function isBatchAllowed(req) {
-  if (process.env.BATCH_DEV_ALLOW === 'true') return true;
-  // TODO Phase 6: replace with `return user?.is_pro === true;`
-  return false;
-}
-
-async function getDailyUsage(userId, anonSessionId) {
-  const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  let query = supabase.from('solves').select('id', { count: 'exact', head: true }).gte('created_at', cutoff);
-  if (userId) query = query.eq('user_id', userId);
-  else if (anonSessionId) query = query.eq('anon_session_id', anonSessionId);
-  else return 0;
-  const { count } = await query;
-  return count || 0;
-}
-
-app.post('/batch/solve', async (req, res) => {
-  if (!isBatchAllowed(req)) {
-    return res.status(403).json({ error: 'Batch solve requires Pro.' });
-  }
+app.post('/batch/solve', requirePro, async (req, res) => {
   const { problems, mode } = req.body;
   if (!Array.isArray(problems) || problems.length === 0) {
     return res.status(400).json({ error: 'No problems provided' });
   }
 
-  const authHeader = req.headers['authorization'] || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-  const user = token ? await getUserFromToken(token) : null;
+  const user = req.billingUser;
   const anonSessionId = req.headers['x-session-id'] || null;
 
-  // Server-side cap — Pro users only past the gate above, so single cap applies
   if (problems.length > PRO_BATCH_CAP) {
     return res.status(400).json({ error: `Batch capped at ${PRO_BATCH_CAP} problems.` });
-  }
-
-  // Quota check
-  try {
-    const used = await getDailyUsage(user?.id, anonSessionId);
-    const remaining = DAILY_QUOTA - used;
-    if (remaining < problems.length) {
-      return res.status(429).json({ error: `This batch requires ${problems.length} solves but you have ${Math.max(0, remaining)} remaining today.` });
-    }
-  } catch (err) {
-    console.warn('[batch] quota check failed (non-fatal):', err.message);
   }
 
   // SSE setup
