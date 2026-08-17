@@ -2061,6 +2061,93 @@ UI Fixes 2 (UI_FIXES_2_BRIEF.md) ✅ COMPLETE
     call site. Wired into `scripts/verify/run.js` (all passing).
   - BUILD_VERSION bumped v5.1.0-stripe -> v5.1.1-preterm-fixes.
 
+✅ Public Landing Page (BRIEF_LANDING_PAGE.md v5.2.0) ✅ COMPLETE
+  - Root route now branches on client-side Supabase auth state, read-only —
+    no changes to auth logic itself. `authChecked` (new state, flips true
+    once the existing initial `supabase.auth.getSession()` call resolves)
+    gates the branch so neither surface flashes before the session check
+    lands: unchecked -> blank zinc-950 shell; checked + no user -> new
+    `LandingPage` component; checked + user -> the existing solve surface,
+    unmodified. No new route — same `frontend/src/app/page.tsx` file, same
+    URL, decision made entirely client-side.
+  - `LandingPage`, `HeroPanel`, `TrustStateRow`, `PricingCard` added to
+    `page.tsx` (module scope, above `Home()`) — one page, four regions per
+    the brief: header, hero (two-column, static illustration panel on the
+    right), trust strip (3 columns, honest-states ladder), pricing (Free +
+    Pro cards) + closing slogan/CTA/footer. All copy marked [LOCKED] in the
+    brief reproduced verbatim (headline, subhead, both slogan placements,
+    both trust-01/02 blocks, all four trust-ladder states, both pricing
+    cards' bullets/footnotes, the hero panel's caption/footer row). Verified
+    programmatically (every locked fragment searched for verbatim in the
+    built file) and visually (Puppeteer screenshots at 1440px and 375px
+    against the local dev servers).
+  - Hero panel is a hand-authored static illustration, not a live-solve
+    embed: fixed differentiation example, five plain working rows (no
+    per-row badges), a VERIFIED badge reusing the app's real
+    `getBadgeClasses('verified')` classes, and three static action-looking
+    elements (`<span>`, not `<button>` — no onClick, non-interactive by
+    construction, per the brief).
+  - Trust-03 honest-states ladder styled per mockup (brief's explicit
+    override for this one component): filled dot for Verified/Discrepancy,
+    hollow ring for Checked/Not verified; Verified and Checked both render
+    in the emerald family, Not verified in zinc, Discrepancy in amber —
+    existing tokens only, no new colors, matching the mockup's visual
+    treatment for this specific ladder (the live app's `checked` badge
+    stays zinc everywhere else; this is a landing-page-only illustrative
+    choice, not a change to the locked app badge system in Section 2/6).
+  - CAS_FREE_LIMIT resolved from a single source, no duplicated constant:
+    `LandingPage` calls the existing (already-shipped, Phase 6b) unauthenticated
+    `GET /billing/status` endpoint — with no Authorization header and no
+    X-Session-Id, exactly like any other logged-out visitor — and reads
+    `features.cas_taste.limit`, which the backend computes live from
+    `billing.js`'s `FEATURE_LIMITS.cas_taste` (the exact same registry that
+    gates the real meter). No new backend endpoint, no env var, no
+    hardcoded fallback number on this surface (deliberately stricter than
+    the existing in-app `?? 3` fallback pattern elsewhere — see Principles
+    & Learnings #24). While the fetch is in flight the bullet renders a pulsing
+    skeleton in place of the digit, never a guessed number.
+  - Sign-in modal (magic-link form) extracted from inline JSX into a
+    `renderAuthModal()` closure inside `Home()` — same exact JSX (diffed
+    byte-for-byte against the pre-brief version), now called from both the
+    landing branch and the solve-surface branch. "Try Ergo free" and "Sign
+    in" (six CTA instances total: header x2, hero x2, closing x2) all call
+    the same `onCTAClick`/modal-open handler — two labels, one destination,
+    per the brief's ROUTING section.
+  - `frontend/src/app/layout.tsx` metadata updated to the brief's META
+    section (title "Ergo — The answer, and the proof.", description = the
+    locked subhead text, same values mirrored into `openGraph`). This is
+    the one place metadata is set — Next.js metadata is server-rendered
+    per-route, not per-visitor, and the landing/solve-surface split is a
+    client-side decision, so it isn't (and can't cleanly be) conditional
+    per auth state; the existing OG image placeholder is unchanged per the
+    brief ("existing OG image placeholder is fine").
+  - Verified via a temporary local Puppeteer harness (browser automation is
+    otherwise unavailable in this environment, per the existing Open Items
+    convention): screenshots at 1440px confirm the composition matches
+    `landing_2a_1/2/3` mockups region-for-region; screenshots at 375px
+    confirm the hero stacks (text above panel) with zero horizontal
+    overflow (`document.documentElement.scrollWidth === window.innerWidth`)
+    and no console errors. `curl /billing/status` against the local backend
+    confirmed the live value (3) flowing into the rendered "3/month
+    independent CAS confirmations" bullet — single-source resolution
+    confirmed end-to-end, not just by code inspection.
+  - `git diff` confirmed the authenticated (solve-surface) render path is
+    byte-identical to pre-brief — the only removal in the whole diff is the
+    sign-in modal block that moved into `renderAuthModal()`; every other
+    change is additive (new components, `authChecked` state, the routing
+    branch itself). Acceptance criterion 2 ("signed in ... pixel-identical
+    to today") holds by construction, not just by inspection.
+  - Production deploy (git push to `main`, which is wired to auto-deploy on
+    both Railway and Vercel per Phase 6a) and the resulting `/health`
+    BUILD_VERSION check were deliberately left to the founder rather than
+    run autonomously — pushing to the live, monetized production app is
+    outside what this brief's Autonomy A grant was read to cover (Tier A
+    here covers implement-and-commit; it does not by itself authorize an
+    unprompted push to a shared production remote). Locally: backend
+    `/health` confirmed `v5.2.0-landing` after restarting the local dev
+    server; the production check remains an open item below.
+  - BUILD_VERSION bumped v5.1.1-preterm-fixes -> v5.2.0-landing.
+
 🔲 Phase 6 — remaining deployment/monetization items (not in Phase 6b's scope)
   - Production Supabase Auth redirect URL — still proposed, not applied
     (tracked in Open Items, Phase 6a §4).
@@ -3123,6 +3210,46 @@ Pre-Term Bug Pass — Auto-Fire Grey-Out, View Graph, Proof Panel Triage (new)
     getVerificationDetails() CAS/audit surfacing. Wired into
     scripts/verify/run.js.
   - BUILD_VERSION: "v5.1.1-preterm-fixes"
+
+Public Landing Page (BRIEF_LANDING_PAGE.md v5.2.0, new)
+  - frontend/src/app/page.tsx: authChecked (new state) flips true when the
+    existing initial supabase.auth.getSession() call (in the Supabase auth
+    listener effect) resolves. Root routing gate placed after every hook in
+    Home() (hooks-order-safe): !authChecked -> blank zinc-950 shell;
+    authChecked && !user -> <LandingPage/>; authChecked && user -> the
+    existing solve surface (unchanged JSX).
+  - New module-scope components (above Home(), reuse the file's existing
+    dmSerifDisplay/jetbrainsMono font instances and getBadgeClasses()):
+    HeroPanel (static illustration — fixed differentiation example, five
+    plain working rows, VERIFIED badge via getBadgeClasses('verified'),
+    three non-interactive action-styled spans), TrustStateRow +
+    TRUST_STATES (honest-states ladder, styled per mockup — emerald for
+    Verified/Checked, zinc for Not verified, amber for Discrepancy;
+    landing-page-only styling choice, does not change the app's locked
+    badge system), PricingCard (Free/Pro cards), LandingPage (assembles
+    header/hero/trust-strip/pricing/closing — all [LOCKED] copy verbatim).
+  - CAS_FREE_LIMIT: LandingPage calls GET /billing/status unauthenticated
+    (no Authorization, no X-Session-Id — same call shape any logged-out
+    visitor's browser would make) and reads features.cas_taste.limit —
+    the exact live value billing.js's FEATURE_LIMITS.cas_taste computes for
+    the real meter. No new endpoint, no env var, no duplicated constant. A
+    pulsing skeleton renders in place of the digit until the fetch resolves
+    (no hardcoded fallback, unlike the existing in-app `?? 3` convenience
+    fallback elsewhere — this surface is held to the brief's stricter
+    "not a hardcoded number" rule).
+  - renderAuthModal(): the existing sign-in (magic-link) modal JSX,
+    extracted unchanged from the solve-surface return into a closure inside
+    Home(), called from both the landing branch and the solve-surface
+    branch. All six CTA instances ("Try Ergo free" / "Sign in", header +
+    hero + closing) call the same modal-open handler.
+  - frontend/src/app/layout.tsx: metadata.title/description/openGraph
+    updated to "Ergo — The answer, and the proof." / the locked subhead
+    text — the one metadata definition for the route (Next.js metadata is
+    per-route not per-visitor; the landing/solve-surface split is decided
+    client-side, so per-auth-state metadata isn't available without a
+    server-side auth check, which is out of this brief's scope). Existing
+    OG image placeholder unchanged.
+  - BUILD_VERSION: "v5.2.0-landing"
 ```
 
 ## 11a. What Claude Code Should Never Do
@@ -3399,6 +3526,21 @@ Pre-Term Bug Pass — Auto-Fire Grey-Out, View Graph, Proof Panel Triage (new)
     the actual deployed `build_version` via `/health` (or equivalent) rather
     than trusting a dashboard's green "Ready"/"Active" status — a stale
     redeploy can look identical to a fresh one in the UI.
+24. When a static/marketing surface needs to display a number that is also
+    an enforced server-side limit (e.g. CAS_FREE_LIMIT on the landing page),
+    prefer reading it live from an existing unauthenticated endpoint that
+    already computes it (GET /billing/status, unauthenticated, returns
+    features.cas_taste.limit straight from billing.js's FEATURE_LIMITS) over
+    a build-time import or a duplicated env var. A monorepo with separately
+    deployed frontend/backend (Vercel Root Directory = frontend, per
+    Principle #23) generally cannot cleanly import a backend source file at
+    frontend build time anyway — a live fetch of an already-existing,
+    already-correct endpoint sidesteps that entirely and structurally
+    prevents the two numbers from ever drifting apart. Render a loading
+    skeleton, not a hardcoded fallback, while the fetch is in flight if the
+    context demands zero duplication (stricter than the in-app `?? 3`
+    convenience-fallback pattern used elsewhere, which is fine for a UI
+    already gated behind knowing billingStatus is loading).
 
 ---
 ## 12. Library & History (Locked)
@@ -3857,6 +3999,22 @@ Prints recent events with aggregations by kind and severity.
   similar missing-GRANT gap that just hasn't been exercised yet (see Principles &
   Learnings #18) — none currently suspected, but none were suspected here either.
 - [DONE — this brief] Repo docs folded to checking repositioning.
+- [OPEN — Public Landing Page, founder action] Code is implemented, committed,
+  and locally verified (tsc clean, `next build` clean, all six locked-copy
+  blocks confirmed verbatim, Puppeteer screenshots at 1440px/375px against
+  the local dev servers, `curl /billing/status` confirmed CAS_FREE_LIMIT
+  resolves live to 3, `git diff` confirmed the signed-in solve-surface path
+  is byte-identical to pre-brief). NOT pushed to `main` / deployed —
+  pushing to the live production remote (Railway + Vercel, both wired to
+  auto-deploy on push per Phase 6a) was left to the founder rather than run
+  autonomously, since it affects the live, monetized, currently-in-use app
+  and this brief's Autonomy A grant was read as covering implement-and-commit,
+  not an unprompted production push. Founder still needs to: push to `main`
+  (or review the diff first), then confirm acceptance criteria 1/2/6 in a
+  real browser (logged-out landing render, logged-in pixel-identical solve
+  surface, narrow-window stacking) and criterion 7 — curl the production
+  `/health` and confirm `build_version` reads `v5.2.0-landing` (Principle
+  #23 — never trust a dashboard's green status).
 
 ---
 ## Autonomy, Decision & Brief-Authoring Convention

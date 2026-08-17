@@ -466,6 +466,319 @@ class KaTeXBoundary extends Component<
   render() { return this.state.hasError ? this.props.fallback : this.props.children; }
 }
 
+// ============================================================================
+// Public Landing Page (BRIEF_LANDING_PAGE.md v5.2.0)
+// Logged-out root. Static illustration + locked copy — not a live-solve embed.
+// Rendered by Home() below when authChecked is true and no user session exists.
+// ============================================================================
+
+// Hero panel — hand-authored static illustration styled with the app's real
+// tokens (JetBrains Mono, emerald badge classes via getBadgeClasses). Not an
+// embed of the live solve surface: no click handlers, no fake interactivity.
+function HeroPanel() {
+  const workingRows = [
+    { n: 1, expr: 'd/dx[ x³ ] = 3x²' },
+    { n: 2, expr: 'd/dx[ -6x² ] = -12x' },
+    { n: 3, expr: 'd/dx[ 9x ] = 9' },
+    { n: 4, expr: 'd/dx[ 2 ] = 0' },
+    { n: 5, expr: "f'(x) = 3x² - 12x + 9" },
+  ];
+  const actions = ["Graph f'(x)", 'Copy LaTeX', 'Steps'];
+
+  return (
+    <div className="w-full rounded-xl border border-white/[0.08] bg-white/[0.02]">
+      {/* Problem line + VERIFIED badge — same badge component styling as the app */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-5">
+        <span className={`${jetbrainsMono.className} min-w-0 break-words text-[13px] text-zinc-500`}>
+          d/dx ( x³ - 6x² + 9x + 2 )
+        </span>
+        <span
+          className={`inline-flex flex-shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium uppercase tracking-wide ${getBadgeClasses('verified')}`}
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          Verified
+        </span>
+      </div>
+
+      {/* Answer + confirmation caption [LOCKED] */}
+      <div className="border-t border-white/[0.06] px-6 py-6">
+        <p className={`${jetbrainsMono.className} break-words text-[26px] font-medium leading-tight text-white md:text-[30px]`}>
+          f&apos;(x) = 3x² - 12x + 9
+        </p>
+        <p className={`${jetbrainsMono.className} mt-3 text-[12px] text-zinc-500`}>
+          result independently confirmed · Wolfram|Alpha
+        </p>
+      </div>
+
+      {/* Five working rows — plain, no per-row badges/checkmarks/rule names */}
+      <div className="space-y-3 border-t border-white/[0.06] px-6 py-6">
+        {workingRows.map((row) => (
+          <div key={row.n} className="flex items-baseline gap-3">
+            <span className={`${jetbrainsMono.className} w-4 flex-shrink-0 text-[12px] text-zinc-600`}>{row.n}</span>
+            <span className={`${jetbrainsMono.className} break-words text-[13px] text-zinc-200`}>{row.expr}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Footer row [LOCKED] */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-6 py-4">
+        <span className={`${jetbrainsMono.className} text-[12px] text-zinc-500`}>independent CAS · Wolfram|Alpha</span>
+        <span className={`${jetbrainsMono.className} text-[12px] font-medium text-emerald-300`}>result confirmed</span>
+      </div>
+
+      {/* Static action row — illustration only, no click handlers */}
+      <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] px-6 py-4">
+        {actions.map((label) => (
+          <span
+            key={label}
+            className={`${jetbrainsMono.className} select-none rounded-md border border-white/[0.08] px-3 py-1.5 text-[12px] text-zinc-400`}
+          >
+            {label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Trust 03 — honest states ladder. Styled per mockup: filled dot for the
+// affirmative/warning states (Verified, Discrepancy), hollow ring for the
+// neutral ones (Checked, Not verified). Existing tokens only (emerald/zinc/amber).
+type TrustStateTone = 'emerald' | 'zinc' | 'amber';
+const TRUST_STATES: { key: string; label: string; tone: TrustStateTone; filled: boolean; body: string }[] = [
+  {
+    key: 'verified',
+    label: 'VERIFIED',
+    tone: 'emerald',
+    filled: true,
+    body: 'The answer passed verification — deterministic recomputation or independent CAS confirmation.',
+  },
+  {
+    key: 'checked',
+    label: 'CHECKED',
+    tone: 'emerald',
+    filled: false,
+    body: "Deterministic verification isn't available for this problem type. The full step-by-step proof is shown, and the badge says so.",
+  },
+  {
+    key: 'not_verified',
+    label: 'NOT VERIFIED',
+    tone: 'zinc',
+    filled: false,
+    body: "Verification couldn't run on this form. Ergo says so — plainly.",
+  },
+  {
+    key: 'discrepancy',
+    label: 'DISCREPANCY DETECTED',
+    tone: 'amber',
+    filled: true,
+    body: 'The checks disagree. You see it immediately — never a silent wrong answer.',
+  },
+];
+
+const TRUST_TONE_CLASSES: Record<TrustStateTone, { border: string; text: string; dot: string; ring: string }> = {
+  emerald: { border: 'border-emerald-500/25', text: 'text-emerald-300', dot: 'bg-emerald-400', ring: 'border-emerald-400' },
+  zinc: { border: 'border-white/[0.08]', text: 'text-zinc-400', dot: 'bg-zinc-500', ring: 'border-zinc-500' },
+  amber: { border: 'border-amber-500/25', text: 'text-amber-300', dot: 'bg-amber-400', ring: 'border-amber-400' },
+};
+
+function TrustStateRow({ label, tone, filled, body }: { label: string; tone: TrustStateTone; filled: boolean; body: string }) {
+  const t = TRUST_TONE_CLASSES[tone];
+  return (
+    <div className={`rounded-lg border ${t.border} bg-white/[0.02] px-4 py-3.5`}>
+      <div className="flex items-center gap-2">
+        {filled ? (
+          <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${t.dot}`} />
+        ) : (
+          <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full border ${t.ring}`} />
+        )}
+        <span className={`text-[11px] font-semibold uppercase tracking-wide ${t.text}`}>{label}</span>
+      </div>
+      <p className="mt-2 text-[12.5px] leading-relaxed text-zinc-400">{body}</p>
+    </div>
+  );
+}
+
+function PricingCard({
+  name, price, statWord, statSuffix, bullets, footnote,
+}: {
+  name: string;
+  price: string;
+  statWord: string;
+  statSuffix: string;
+  bullets: React.ReactNode[];
+  footnote: string;
+}) {
+  return (
+    <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-8">
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="text-[16px] font-semibold text-white">{name}</h3>
+        <span className={`${jetbrainsMono.className} flex-shrink-0 text-[13px] text-zinc-500`}>{price}</span>
+      </div>
+      <p className={`${jetbrainsMono.className} mt-4 break-words text-[28px] font-bold text-white md:text-[32px]`}>
+        {statWord} <span className="text-[14px] font-normal text-zinc-500">{statSuffix}</span>
+      </p>
+      <ul className="mt-6 space-y-2.5">
+        {bullets.map((b, i) => (
+          <li key={i} className="flex items-start gap-2.5 text-[13.5px] text-zinc-300">
+            <span className="mt-0.5 flex-shrink-0 text-emerald-400">✓</span>
+            <span>{b}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-6 text-[12.5px] leading-relaxed text-zinc-500">{footnote}</p>
+    </div>
+  );
+}
+
+function LandingPage({ casFreeLimit, onCTAClick }: { casFreeLimit: number | null; onCTAClick: () => void }) {
+  const casLimitNode = casFreeLimit !== null
+    ? <span className={jetbrainsMono.className}>{casFreeLimit}</span>
+    : <span className="inline-block h-[1em] w-[1.4em] animate-pulse rounded bg-white/10 align-middle" aria-label="Loading" />;
+
+  return (
+    <main className="min-h-screen bg-zinc-950 text-zinc-100">
+      {/* Header */}
+      <header className="border-b border-white/[0.06]">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6 md:px-10">
+          <span className={`${dmSerifDisplay.className} text-2xl text-white`}>Ergo.</span>
+          <div className="flex items-center gap-5">
+            <button type="button" onClick={onCTAClick} className="text-[14px] text-zinc-400 transition hover:text-zinc-200">
+              Sign in
+            </button>
+            <button
+              type="button"
+              onClick={onCTAClick}
+              className="rounded-md bg-white px-4 py-2 text-[14px] font-medium text-zinc-950 transition hover:bg-zinc-100"
+            >
+              Try Ergo free
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Hero */}
+      <section className="mx-auto max-w-6xl px-6 pb-20 pt-16 md:px-10 md:pb-28 md:pt-24">
+        <div className="flex flex-col gap-14 lg:flex-row lg:items-center lg:gap-16">
+          {/* Left column */}
+          <div className="min-w-0 lg:w-[420px] lg:flex-shrink-0">
+            <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-zinc-500">
+              MATH · PHYSICS · VERIFIED
+            </p>
+            <h1 className="mt-5 text-[36px] font-bold leading-[1.15] text-white md:text-[44px]">
+              You shouldn&apos;t have to trust an answer.
+            </h1>
+            <p className="mt-5 max-w-[440px] text-[15px] leading-relaxed text-zinc-400">
+              Ergo solves the problem — then proves the result. The answer verified deterministically or
+              confirmed by an independent CAS, and the verification state always on the record.
+            </p>
+            <div className="mt-8 flex flex-wrap items-center gap-5">
+              <button
+                type="button"
+                onClick={onCTAClick}
+                className="rounded-md bg-white px-5 py-3 text-[14px] font-medium text-zinc-950 transition hover:bg-zinc-100"
+              >
+                Try Ergo free
+              </button>
+              <button type="button" onClick={onCTAClick} className="text-[14px] text-zinc-400 transition hover:text-zinc-200">
+                Sign in →
+              </button>
+            </div>
+            <p className={`${dmSerifDisplay.className} mt-10 text-lg italic text-zinc-500`}>
+              The answer, and the proof.
+            </p>
+          </div>
+
+          {/* Right column — hero panel (static illustration, not live app UI) */}
+          <div className="min-w-0 flex-1">
+            <HeroPanel />
+          </div>
+        </div>
+      </section>
+
+      {/* Trust strip */}
+      <section className="border-t border-white/[0.06]">
+        <div className="mx-auto max-w-6xl px-6 py-16 md:px-10 md:py-20">
+          <div className="grid grid-cols-1 gap-x-12 gap-y-12 md:grid-cols-3">
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.2em] text-zinc-600">01 — Deterministic</p>
+              <h3 className="mt-4 text-[17px] font-semibold text-white">Recomputed, not reviewed.</h3>
+              <p className="mt-3 text-[14px] leading-relaxed text-zinc-400">
+                Answers are re-derived numerically and compared — computed, not judged plausible.
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.2em] text-zinc-600">02 — Independent</p>
+              <h3 className="mt-4 text-[17px] font-semibold text-white">A second opinion, by machine</h3>
+              <p className="mt-3 text-[14px] leading-relaxed text-zinc-400">
+                The final result is confirmed against Wolfram|Alpha — a separate CAS that never saw Ergo&apos;s working.
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-[0.2em] text-zinc-600">03 — Honest states</p>
+              <div className="mt-4 space-y-3">
+                {TRUST_STATES.map((s) => (
+                  <TrustStateRow key={s.key} label={s.label} tone={s.tone} filled={s.filled} body={s.body} />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Pricing */}
+      <section className="border-t border-white/[0.06]">
+        <div className="mx-auto max-w-4xl px-6 py-20 md:px-10 md:py-24">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <PricingCard
+              name="Free"
+              price="$0 · forever"
+              statWord="Unlimited"
+              statSuffix="solving"
+              bullets={[
+                'Unlimited problems, full step-by-step proofs',
+                'A verification state on every solve — always on the record',
+                <>{casLimitNode}/month independent CAS confirmations</>,
+              ]}
+              footnote="Free is the whole product. Only the independent CAS check is metered."
+            />
+            <PricingCard
+              name="Pro"
+              price="$12 / month"
+              statWord="Unmetered"
+              statSuffix="confirmation"
+              bullets={['Everything in Free', 'Unlimited independent CAS confirmations']}
+              footnote="Pro exists to lift the meter. That's all it does."
+            />
+          </div>
+
+          {/* Closing */}
+          <div className="mt-24 flex flex-col items-center text-center md:mt-28">
+            <p className={`${dmSerifDisplay.className} text-[32px] text-white md:text-[40px]`}>
+              The answer, and the proof.
+            </p>
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-5">
+              <button
+                type="button"
+                onClick={onCTAClick}
+                className="rounded-md bg-white px-5 py-3 text-[14px] font-medium text-zinc-950 transition hover:bg-zinc-100"
+              >
+                Try Ergo free
+              </button>
+              <button type="button" onClick={onCTAClick} className="text-[14px] text-zinc-400 transition hover:text-zinc-200">
+                Sign in
+              </button>
+            </div>
+            <p className={`${jetbrainsMono.className} mt-16 text-[12px] text-zinc-600`}>
+              Ergo · verification for math &amp; physics
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
 export default function Home() {
   const [mode, setMode] = useState<Mode>('math');
   const [question, setQuestion] = useState('');
@@ -539,6 +852,10 @@ export default function Home() {
 
   // Auth + history
   const [user, setUser] = useState<import('@supabase/supabase-js').User | null>(null);
+  // Flips true once the initial supabase.auth.getSession() check resolves (below).
+  // Gates root routing (BRIEF_LANDING_PAGE.md v5.2.0) — avoids flashing the
+  // landing page or the solve surface before the session state is actually known.
+  const [authChecked, setAuthChecked] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authEmail, setAuthEmail] = useState('');
   const [authSent, setAuthSent] = useState(false);
@@ -790,6 +1107,7 @@ export default function Home() {
     supabase.auth.getSession().then(({ data }) => {
       const session = data.session;
       setUser(session?.user ?? null);
+      setAuthChecked(true);
       // Fetch sessions for both authenticated and anonymous users
       fetchSessions(session?.access_token);
       fetchBillingStatus(session?.access_token);
@@ -972,6 +1290,95 @@ export default function Home() {
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
   }, [batchStage]);
+
+  // Sign-in modal (magic-link) — shared by the logged-out landing page and the
+  // solve surface below. One implementation, no duplicated JSX between the two.
+  const renderAuthModal = () => (
+    <AnimatePresence>
+      {showAuthModal && (
+        <motion.div
+          key="auth-modal-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          onClick={() => setShowAuthModal(false)}
+        >
+          <motion.div
+            key="auth-modal"
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ duration: 0.15 }}
+            className="w-[360px] rounded-xl border border-white/[0.08] bg-zinc-950 p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className={`${dmSerifDisplay.className} mb-1 text-[22px] text-white`}>Ergo.</h2>
+            <p className="mb-5 text-[13px] text-zinc-400">Sign in to save your solves and view history.</p>
+
+            {authSent ? (
+              <div className="rounded-md border border-white/[0.06] bg-white/[0.03] px-4 py-3 text-[13px] text-zinc-300">
+                Check your email — a magic link has been sent to <span className="text-white">{authEmail}</span>.
+              </div>
+            ) : (
+              <form onSubmit={handleSignIn}>
+                <input
+                  type="email"
+                  required
+                  placeholder="your@email.com"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  className="mb-3 w-full rounded-md border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-[14px] text-white placeholder-zinc-600 outline-none focus:border-white/20"
+                />
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="w-full rounded-md bg-white px-3 py-2 text-[14px] font-medium text-zinc-950 transition hover:bg-zinc-100 disabled:opacity-50"
+                >
+                  {authLoading ? 'Sending…' : 'Send magic link'}
+                </button>
+              </form>
+            )}
+
+            {authError && (
+              <p className="mt-3 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-[12px] text-red-400">
+                {authError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowAuthModal(false)}
+              className="mt-4 w-full text-center text-[12px] text-zinc-600 transition hover:text-zinc-400"
+            >
+              Cancel
+            </button>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  // ---- Root routing (BRIEF_LANDING_PAGE.md v5.2.0) ----
+  // Signed-in visitors see the solve surface unchanged; logged-out visitors see
+  // the public landing page. Read-only against existing auth state — no changes
+  // to auth logic itself. Placed after every hook above so hook order never
+  // depends on this branch (React rules-of-hooks safe).
+  if (!authChecked) {
+    // Blank shell avoids flashing the wrong surface while the session check is in flight.
+    return <main className="min-h-screen bg-zinc-950" />;
+  }
+  if (!user) {
+    return (
+      <>
+        <LandingPage
+          casFreeLimit={billingStatus?.features.cas_taste.limit ?? null}
+          onCTAClick={() => { setShowAuthModal(true); setAuthSent(false); setAuthEmail(''); setAuthError(null); }}
+        />
+        {renderAuthModal()}
+      </>
+    );
+  }
 
   const openBatchModal = () => {
     setBatchStage('input');
@@ -3129,69 +3536,7 @@ export default function Home() {
       </AnimatePresence>
 
       {/* Sign-in modal */}
-      <AnimatePresence>
-        {showAuthModal && (
-          <motion.div
-            key="auth-modal-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-            onClick={() => setShowAuthModal(false)}
-          >
-            <motion.div
-              key="auth-modal"
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ duration: 0.15 }}
-              className="w-[360px] rounded-xl border border-white/[0.08] bg-zinc-950 p-6 shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <h2 className={`${dmSerifDisplay.className} mb-1 text-[22px] text-white`}>Ergo.</h2>
-              <p className="mb-5 text-[13px] text-zinc-400">Sign in to save your solves and view history.</p>
-
-              {authSent ? (
-                <div className="rounded-md border border-white/[0.06] bg-white/[0.03] px-4 py-3 text-[13px] text-zinc-300">
-                  Check your email — a magic link has been sent to <span className="text-white">{authEmail}</span>.
-                </div>
-              ) : (
-                <form onSubmit={handleSignIn}>
-                  <input
-                    type="email"
-                    required
-                    placeholder="your@email.com"
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                    className="mb-3 w-full rounded-md border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-[14px] text-white placeholder-zinc-600 outline-none focus:border-white/20"
-                  />
-                  <button
-                    type="submit"
-                    disabled={authLoading}
-                    className="w-full rounded-md bg-white px-3 py-2 text-[14px] font-medium text-zinc-950 transition hover:bg-zinc-100 disabled:opacity-50"
-                  >
-                    {authLoading ? 'Sending…' : 'Send magic link'}
-                  </button>
-                </form>
-              )}
-
-              {authError && (
-                <p className="mt-3 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-[12px] text-red-400">
-                  {authError}
-                </p>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setShowAuthModal(false)}
-                className="mt-4 w-full text-center text-[12px] text-zinc-600 transition hover:text-zinc-400"
-              >
-                Cancel
-              </button>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {renderAuthModal()}
 
       {/* Batch modal — Stages: input, review — Pro-only */}
       <AnimatePresence>
