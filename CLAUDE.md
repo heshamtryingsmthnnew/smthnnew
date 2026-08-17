@@ -1875,6 +1875,192 @@ UI Fixes 2 (UI_FIXES_2_BRIEF.md) ✅ COMPLETE
     the live-mode Product/Price, register the live webhook endpoint + secret,
     run one real $12 checkout and immediately cancel it.
 
+✅ Pre-Term Bug Pass — Auto-Fire Grey-Out, View Graph, Proof Panel Triage ✅ COMPLETE
+  - Functional-only pass (Autonomy A) — no visual redesign, no verification
+    logic/copy changes, no billing changes. First pass (code-trace only) was
+    rejected by founder review for items 2 and 3 — both were re-diagnosed
+    with LIVE reproduction (a real Chrome instance driven via a temporary
+    Puppeteer harness against the actual running dev servers, plus direct
+    `/solve` and `/verify` calls) and re-fixed for real. Findings and fixes
+    below reflect the corrected pass.
+  - **Item 1 — auto-fire grey-out (fixed, code-trace was sufficient here):**
+    the auto-fire branch in `doSolve` (`frontend/src/app/page.tsx`,
+    `should_auto_fire_verification` block) started the wedge/verification
+    sequence but never set `advancedVerifFired`/`advancedVerifLoading` — only
+    `handleAdvancedVerification` (the manual path) did, so the button stayed
+    clickable/undimmed through and after an auto-fire. Fixed by setting both
+    at the same point the manual path does, and resetting both to `false` in
+    `.finally()`. A second, related gap: `clearWorkspace()` (shared by
+    `handleReset`, `handleActivateSession`, `loadHistoricalSolve`) reset
+    `advancedVerifResult`/`showAdvancedVerifGate` but not
+    `advancedVerifFired`/`advancedVerifLoading` — so navigating to a
+    different session or historical solve after an auto-fire left the button
+    stuck greyed out for an artifact that had never been verified. Both now
+    reset there too.
+  - **Item 2 — View graph (root cause found + fixed via live reproduction):**
+    the code-trace pass narrowed an over-broad `graphable` guard in
+    `backend/artifact.js` (real fix, kept — see below) and closed a
+    stale-Desmos-instance race (real fix, kept), but neither was the actual
+    "loads but renders nothing" bug the founder reported. Root cause, found
+    by patching `Desmos.GraphingCalculator`/`setExpression` in a live browser
+    against the real running app and reading `calculator.expressionAnalysis`
+    directly: Desmos's `setExpression({latex: ...})` parser treats a bare
+    function name like `cos(2x)` as **implicit multiplication of separate
+    single-letter variables** (`c*o*s*(2x)`) — confirmed live with
+    `isError: true, errorMessage: "Too many variables. Try defining 'c', 'o'
+    or 's'."` — nothing plots, no console error, no visual error state, just
+    an empty grid. `graph_expression` is model-generated plain notation
+    (`"y=cos(2x)"`, `"y=sin(x)"` — the prompt's own examples are plain, not
+    LaTeX-escaped), so this fires on essentially every trig/log/sqrt/exp
+    graphable case, i.e. most of them — matching "most of the time it's
+    clunky and barely works." A live syntax probe against the real Desmos API
+    (11+ candidate expressions) established the exact rule: named functions
+    (`sin, cos, tan, sec, csc, cot, ln, log, exp, arcsin, arccos, arctan`)
+    need a LaTeX backslash (`\cos`); `sqrt` specifically needs brace syntax
+    (`\sqrt{x}`, not `\sqrt(x)` — confirmed that's a *different* parse error);
+    pure algebra (polynomials, implicit conics, rationals) is unaffected
+    either way. Fixed: new `toDesmosLatex()` helper (`page.tsx`) applied at
+    both call sites that hand an expression to Desmos — the live
+    `setExpression()` call and the "Open in Desmos ↗" external link (same bug
+    class, was previously unconverted there too). Live-reconfirmed
+    end-to-end after the fix: `setExpression({latex: "y=\\cos(2x)"})` →
+    `isError: false`, and a screenshot shows the actual cosine curve plotted
+    (was a blank grid before). Both real fixes now in the tree:
+    1. `backend/artifact.js`'s implicit-expression guard (added in Polish
+       Brief 06) was over-broad: it rejected `graphable` for *any* equation
+       containing both `x` and `y` that didn't start with `y=` — which also
+       killed legitimate implicit curves the prompt explicitly lists as
+       graphable (e.g. `x^2+y^2=25`). Narrowed to reject only genuine
+       unresolved-derivative notation (`dy/dx`, `d/dx`, `d/dy`, `y'`). Also
+       added a guard rejecting `graphable` outright when
+       `normalized.kind === 'system'` — a system's answer is a discrete
+       point, not a single plottable curve, and the schema carries only one
+       expression string.
+    2. `frontend/src/app/page.tsx`'s Desmos lifecycle effect scheduled the
+       `setExpression` call in an untracked inner `setTimeout` (100ms after
+       calculator init). A fast close→reopen or artifact switch within that
+       window left the timeout uncancelled by the effect's cleanup; it could
+       later fire against a *different* (newer) calculator instance with a
+       *stale* expression. Fixed by capturing the instance in a local
+       variable, tracking the inner timeout id, clearing it in cleanup, and
+       checking `calculatorRef.current === instance` before calling
+       `setExpression`.
+    - Historical-solve load path traced and confirmed unaffected: `/history/get/:id`
+      returns the full stored `artifact` (including `graph`) unmodified except
+      for `verification.badge` during lazy Tier-1 revalidation.
+    - Narrow viewport (`w-[500px]` fixed popover) checked and left alone —
+      consistent with the rest of the page's non-responsive layout, not a
+      regression; belongs to the design pass per the brief.
+    - Secondary, lower-severity finding (not fixed, noted): on a cold Desmos
+      script load (first "View graph" click in a session) the popover can
+      render fully blank — no grid, no axes — for up to a couple seconds with
+      no loading indicator, before the existing retry loop (up to 8s) picks
+      it up. Live-observed once during reproduction. Worth a loading state in
+      the design pass; not the reported bug (which reproduced on a *warm*
+      load with a fully-rendered, empty grid).
+  - **Item 3 — Proof details panel (root cause found + fixed via live
+    reproduction):** the code-trace pass fixed real legibility issues
+    (`formatValue`/`formatMethodLabel`, kept — see below) but missed the
+    actual "nearly empty after CAS" bug the founder reported, because
+    `getVerificationDetails()` was never exercised against a real
+    post-CAS artifact. Root cause, found by driving a real solve to
+    completion in a live browser and calling `/verify` directly to inspect
+    the merged artifact: `applyAdvancedVerification()` (`backend/artifact.js`)
+    only ever updates `verification.{badge,certainty,reason_code,method,
+    user_reason}` — it never touches `verification.meta`, which stays
+    whatever Tier 1 left it as (`null` for problem kinds Tier 1 doesn't
+    cover, e.g. differentiation). Meanwhile the real diagnostic data
+    (`wolfram_result`, `expression_checked`, `audit_answer`, `confidence`,
+    dimensional analysis, etc.) sits on `artifact.cas` / `artifact.audit`
+    the whole time — already used to render the confirmed/discrepancy split
+    elsewhere on the same page. `getVerificationDetails()`
+    (`frontend/src/app/page.tsx`) only ever read `artifact.verification.meta`
+    — zero code path looked at `artifact.cas` or `artifact.audit` — so once
+    CAS ran, the panel fell back to one row: `Method: Wolfram Cas` (or
+    `Verification` before that). Confirmed live end-to-end
+    (`differentiate x^3 * ln(x)`, real Wolfram Alpha call via the running
+    backend): panel went from `METHOD / Wolfram Cas` (one row) to `METHOD /
+    Wolfram Cas`, `CAS VERDICT / Confirmed`, `EXPRESSION CHECKED /
+    d/dx[x^3 * ln(x)]`, `WOLFRAM RESULT / d/dx(x^3 log(x)) = x^2 (3 log(x) +
+    1)` (four rows, real data, no overflow) — screenshot captured. Fixed:
+    `getVerificationDetails()` extended to also read `artifact.cas`/
+    `artifact.audit` when `used` is true, using the exact same row shape as
+    the existing Tier-1 fields (no new component, no hierarchy change — a
+    mechanical extension of the panel's own established pattern). Call site
+    changed from `getVerificationDetails(artifact)` to
+    `getVerificationDetails(advancedVerifResult ?? artifact)` — the same
+    live-result-first precedence used elsewhere on the page (`splitKind`,
+    `wolframDisplay`) — so a just-completed CAS run reaches the panel in the
+    same session, not only after a reload. This is data-availability, not
+    hierarchy/redesign — the panel's existing "one row per available fact"
+    pattern was mechanically extended, nothing about what the panel *should*
+    communicate was decided.
+    Also kept from the first pass (real, still correct fixes):
+    `formatValue()` flattened plain key/value objects (the `Evaluated
+    values` variable scope) into `x = 2.5, y = -3.33` instead of raw
+    `{"x":2.5,"y":-3.33}` JSON; the value container got `break-words` so
+    long unbroken diagnostic strings wrap instead of overflowing/clipping;
+    `formatMethodLabel()` guarded against a non-string `method` (defensive).
+    See `PROOF_PANEL_NOTES.md` (repo root, updated) for what the panel now
+    shows and what's still structurally weak — the "Method" row still
+    renders unconditionally (dead fallback text), and CAS/audit rows use the
+    panel's generic field-list pattern rather than a designed vocabulary;
+    both logged as design-pass input, not built here.
+  - **Item 3 (separate) — graphable calibration, investigated, NOT changed
+    per explicit instruction:** founder reported "View graph" absent far
+    more often than expected, specifically flagging limits. Six real
+    `/solve` calls (limit, definite integral, indefinite integral,
+    derivative, system, circle) plus a direct test of the current guards
+    against each real payload established: **the artifact.js guards are not
+    the cause.** They only ever turn a model-supplied `graphable:true` into
+    `false` — never the reverse — and for limits/definite integrals/systems
+    the model itself already returns `graphable:false` with an empty
+    `graph_expression` before any guard runs (confirmed by feeding the exact
+    real payloads through the current `buildProblemArtifact` and observing
+    no guard fires because there's nothing to reject). The actual ceiling is
+    the prompt's own scoping: `graphable: true ONLY if the RESULT is an
+    explicit function y=f(x)...` (`backend/index.js`, math system prompt,
+    ~line 2038/2174). For a limit or definite integral, the *result* is a
+    plain number by mathematical definition (e.g. `final_answer_latex: "4"`)
+    — it structurally can never satisfy that rule, regardless of how
+    plottable the *underlying function in the problem* is. This is very
+    likely the dominant driver of the "greys out more than expected"
+    complaint, since limits are a common topic and 100% of them hit this
+    exclusion, not just ambiguous edge cases. A secondary, smaller gap:
+    indefinite integrals return a function-shaped answer (e.g.
+    `-x^2\cos(x)+2x\sin(x)+2\cos(x)+C`) that's arguably graphable (with
+    `C=0`) but is still marked false, likely because it lacks a `y=` prefix
+    and carries an unresolved `+C`. Whether to expand `graphable` to mean
+    "graph the function the problem is about" rather than "graph the literal
+    final answer" is a real product decision (a prompt change, not a bug
+    fix) — logged as an open item below, not decided or built here per
+    explicit instruction. Confirmed via the same investigation that a
+    prompt-only fix would require no artifact.js guard change: a synthetic
+    "model said graphable:true for the limit's underlying function" fixture
+    passes through the current guards untouched.
+    Aside (unrelated, not investigated further): the derivative test case
+    (`find dy/dx if y = x^3 - 2x`) triggered `mixed_prose_input`/
+    `PARSER_AMBIGUOUS` and returned a `final_answer_latex` that looked like
+    a leaked JSON fragment (`"concept": "Algebraic manipulation..."`) — a
+    separate, pre-existing model-response-parsing anomaly, out of this
+    brief's scope, flagged for a future look.
+  - **Doc-drift correction:** Section 10's Frontend description (dating to
+    Task 3e-2, before the auto-fire/fired-state work existed) still read
+    `disabled={!!advancedVerifResult}` for the Advanced verification button —
+    stale since Phase 6b's gating rework. Corrected below.
+  - `scripts/verify/preTermFixes.test.js`: 42 assertions — the original
+    code-trace fixes (graphable guard via the real `backend/artifact.js`
+    module; `advancedVerifFired`/`advancedVerifLoading` wiring via source
+    checks; `formatValue`/`formatMethodLabel`), plus new coverage for both
+    live-confirmed bugs: `toDesmosLatex()` against the exact cases verified
+    live against the real Desmos API (including the idempotent
+    already-escaped case and the `\sqrt{}` vs `\sqrt()` distinction), and
+    `getVerificationDetails()` CAS/audit surfacing against the real captured
+    `/verify` payload shape, plus a source check confirming the
+    `advancedVerifResult ?? artifact` precedence is actually wired at the
+    call site. Wired into `scripts/verify/run.js` (all passing).
+  - BUILD_VERSION bumped v5.1.0-stripe -> v5.1.1-preterm-fixes.
+
 🔲 Phase 6 — remaining deployment/monetization items (not in Phase 6b's scope)
   - Production Supabase Auth redirect URL — still proposed, not applied
     (tracked in Open Items, Phase 6a §4).
@@ -2068,8 +2254,13 @@ Frontend (/frontend/src/app/page.tsx)
     as placeholder at 2500ms interval
   - Action cluster: opacity-0 by default, group-hover:opacity-100 on Final Answer
     card (200ms transition). Stays opacity-100 when showProofDetails is true.
-    Advanced verification button: disabled={!!advancedVerifResult} with
-    text-zinc-700 cursor-not-allowed pointer-events-none when used.
+    [Superseded by Polish 01 below — action cluster no longer ghosts, always
+    opacity-100.] Advanced verification button: disabled={advancedVerifFired
+    || advancedVerifLoading} (superseded — was disabled={!!advancedVerifResult}
+    prior to the fired/loading state introduced alongside auto-fire; see
+    Pre-Term Bug Pass above for the auto-fire convergence fix and the
+    clearWorkspace reset gap it also closed) with text-zinc-700
+    cursor-not-allowed pointer-events-none when used.
   - Suggestion chips (Polish 02): never duplicate the always-visible Advanced
     verification toolbar button — backend emits only OPEN_MATH_KEYBOARD
     ("Use the math keyboard"), SHOW_FORMAT_EXAMPLE ("See formatting tips" /
@@ -2873,6 +3064,65 @@ Phase 6b — Stripe + Server-Side Tier Enforcement (new)
     handleUpgradeClick()/handleManageBilling() call POST /billing/checkout /
     POST /billing/portal and redirect; wired to the Pro upsell gate and a new
     sidebar "Upgrade to Pro" / "Manage billing" row.
+
+Pre-Term Bug Pass — Auto-Fire Grey-Out, View Graph, Proof Panel Triage (new)
+  - frontend/src/app/page.tsx: doSolve's auto-fire branch
+    (should_auto_fire_verification) now sets advancedVerifFired/
+    advancedVerifLoading the same way handleAdvancedVerification (manual) does
+    — the two paths converge to one button state regardless of trigger.
+    clearWorkspace() now also resets both (previously only doSolve's per-new-solve
+    reset did, so navigating to a different session/historical solve after an
+    auto-fire left the button incorrectly greyed for an unverified artifact).
+  - frontend/src/app/page.tsx toDesmosLatex() (new): the actual root cause of
+    "View graph loads but renders nothing" — live-confirmed against the real
+    Desmos API. setExpression({latex:...}) parses a bare function name like
+    "cos(2x)" as implicit multiplication of separate letter-variables
+    (isError:true, "Too many variables"), not a function call; sin/cos/tan/
+    sec/csc/cot/ln/log/exp/arcsin/arccos/arctan need a backslash, sqrt needs
+    \sqrt{x} brace syntax specifically (\sqrt(x) is a different parse error).
+    Applied at both the live setExpression() call and the "Open in Desmos ↗"
+    link (same bug, was unconverted there too).
+  - backend/artifact.js: graphable guard narrowed to genuine unresolved-derivative
+    notation (dy/dx, d/dx, d/dy, y') — no longer also rejects legitimate implicit
+    curves (x^2+y^2=25). New guard: normalized.kind === 'system' forces
+    graphable false unconditionally (schema carries one expression string,
+    can't represent a system's multi-curve/point answer). Real fix, but NOT
+    the cause of the reported "renders nothing" bug — see toDesmosLatex()
+    above for that.
+  - frontend/src/app/page.tsx Desmos lifecycle effect: inner setExpression
+    setTimeout is now tracked and cleared in cleanup, and checks
+    calculatorRef.current === instance before firing — closes a stale-instance
+    race where a fast close→reopen or artifact switch could stamp a leftover
+    expression onto a newer calculator instance.
+  - frontend/src/app/page.tsx getVerificationDetails() (Proof details panel):
+    now also reads artifact.cas/artifact.audit (CAS verdict, expression
+    checked, Wolfram result, audit verdict/answer/method/confidence) when
+    used is true — this, not formatting, was the actual root cause of the
+    "nearly empty after CAS" bug (live-confirmed: applyAdvancedVerification
+    never touches verification.meta, so the panel had nothing math.js-shaped
+    to show once CAS ran, even though artifact.cas held real data the whole
+    time). Call site changed to
+    getVerificationDetails(advancedVerifResult ?? artifact) — live-result-first
+    precedence, matching splitKind/wolframDisplay elsewhere on the page.
+  - frontend/src/app/page.tsx formatValue()/formatMethodLabel() (Proof details
+    panel): flat objects render as "k = v" pairs instead of raw JSON; value
+    container gained break-words; formatMethodLabel guards non-string input.
+    See PROOF_PANEL_NOTES.md (repo root, updated) for the design-pass input
+    this triage produced.
+  - Graphable calibration (limits/integrals rarely graph): investigated,
+    NOT changed. Root cause is the math system prompt's own scoping
+    ("graphable ONLY if the RESULT is an explicit function") — a limit's or
+    definite integral's result is a plain number by definition, so it can
+    never qualify regardless of guard logic. Confirmed the artifact.js
+    guards are not involved (they only ever narrow true -> false; the model
+    already returns false with an empty expression for these classes).
+    Logged as an open item — prompt-scope expansion is a product decision,
+    not built here.
+  - scripts/verify/preTermFixes.test.js: 42 assertions — original code-trace
+    fixes plus new live-confirmed coverage for toDesmosLatex() and
+    getVerificationDetails() CAS/audit surfacing. Wired into
+    scripts/verify/run.js.
+  - BUILD_VERSION: "v5.1.1-preterm-fixes"
 ```
 
 ## 11a. What Claude Code Should Never Do
@@ -3517,7 +3767,30 @@ Prints recent events with aggregations by kind and severity.
   (4) startWedgeSequence's animation timing when auto-fire actually triggers —
   tuned assuming one auto-fire per page load, now once per identity ever, and
   whether it still *feels* right on a real trigger is a UI judgment call, not
-  verifiable headless.
+  verifiable headless;
+  [MOSTLY CLOSED — 2026-08-17] (5) View graph — a founder correction on this
+  brief's first (code-trace-only) pass triggered a real live-browser
+  investigation: a temporary Puppeteer harness drove the actual running dev
+  app (real Chrome, real backend, real Anthropic + Desmos API calls). Root
+  cause found and fixed (see Section 9/10 entries — bare function names
+  fail Desmos's parser) and re-confirmed live end-to-end: screenshots show
+  an actual plotted curve for both a polynomial (regression) and a trig
+  case (the bug case) post-fix, vs. an empty grid pre-fix. Residual open
+  item: a secondary, lower-severity finding — a cold Desmos script load
+  (first "View graph" click in a session) can show a fully blank popover
+  for a couple seconds with no loading indicator before the existing 8s
+  retry loop picks it up. Not the reported bug (that reproduced on a warm
+  load with a fully-rendered empty grid) and not fixed — worth a loading
+  state in the design pass. Also still open: a systematic pass through the
+  real product UI (not the throwaway test harness) across the remaining
+  problem classes (rational, implicit, physics) for the founder's own
+  confirmation, plus the graphable-calibration open item below.
+  (6) Pre-Term Bug Pass auto-fire grey-out fix — confirmed live via the same
+  Puppeteer harness (screenshot shows the toolbar reading "Checking..." with
+  the button in the disabled/loading state during a real auto-fire run,
+  the same treatment the manual path already had). Not a dedicated
+  side-by-side pixel comparison of auto-fire vs. manual — the founder may
+  still want to eyeball both back-to-back.
   [CLOSED — 2026-08-16] (3) Stripe Checkout completed end-to-end on the deployed
   production URL (ergo-frontend-mu.vercel.app) with a real browser + test card
   4242, in Stripe's live test-mode dashboard. Confirmed via direct Supabase query:
@@ -3537,6 +3810,24 @@ Prints recent events with aggregations by kind and severity.
   worked as designed). Whether 1200 is too tight for longer step-by-step solutions
   is worth a dedicated look — reopen trigger: recurrence in production logs, or
   founder decides to size a fix now.
+- [OPEN — product decision, Pre-Term Bug Pass] Graphable scope for
+  limits/definite-integrals/derivatives-at-a-point: investigated, not
+  changed (founder explicitly asked to see the classification before any
+  guard/prompt change). Confirmed via 6 real /solve calls that the
+  artifact.js guards are not involved — the math system prompt's own rule
+  ("graphable ONLY if the RESULT is an explicit function") structurally
+  excludes any problem whose final answer is a plain number, which is
+  100% of limits and definite integrals by definition, not just ambiguous
+  cases. Indefinite integrals are a smaller, secondary gap (function-shaped
+  answer, still marked false — likely the missing `y=` prefix + unresolved
+  `+C`). Decision needed: should `graphable` mean "the literal final
+  answer is a curve" (current, narrow) or "the function the problem is
+  about is a curve" (would require a prompt change to instruct the model
+  to use the underlying function — e.g. graph `(x^2-4)/(x-2)` for a limit
+  problem about it — not the numeric limit value itself)? A synthetic
+  fixture confirmed the current artifact.js guards would not block a
+  model-supplied graphable:true for this case, so the fix, if wanted, is
+  prompt-only.
 - [OPEN — decision-sheet tier, check-mode sheet] Check-mode surface design: third
   mode vs. state of the same input surface. Mockup-first — visual decisions
   resolve by reacting to rendered mockups. Gating sub-question: input scope —

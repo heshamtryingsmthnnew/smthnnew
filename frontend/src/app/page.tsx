@@ -304,8 +304,30 @@ function getCertaintyLabel(certainty: Artifact['verification']['certainty']) {
   }
 }
 
-function formatMethodLabel(method: string | null) {
-  if (!method) return 'Verification';
+// Desmos's setExpression({latex}) parser treats a bare function name like
+// "cos(2x)" as implicit multiplication of separate single-letter variables
+// (c * o * s * ...) — confirmed live against the Desmos API: it plots
+// nothing and reports "Too many variables. Try defining 'c', 'o' or 's'."
+// Named functions need a LaTeX backslash to parse as a function call; sqrt
+// specifically needs brace syntax (\sqrt{x}), not \sqrt(x) (that's a
+// different parse error). Pure algebra (polynomials, implicit conics,
+// rationals) is unaffected either way — this only rewrites named functions,
+// and only when not already backslash-escaped (idempotent on model output
+// that already got this right).
+const DESMOS_LATEX_FUNCTIONS = ['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'ln', 'log', 'exp', 'arcsin', 'arccos', 'arctan'];
+function toDesmosLatex(expr: string): string {
+  if (!expr) return expr;
+  let out = expr;
+  for (const fn of DESMOS_LATEX_FUNCTIONS) {
+    out = out.replace(new RegExp(`(?<!\\\\)\\b${fn}\\(`, 'g'), `\\${fn}(`);
+  }
+  out = out.replace(/(?<!\\)\bsqrt\(([^()]*)\)/g, '\\sqrt{$1}');
+  out = out.replace(/\\sqrt\(([^()]*)\)/g, '\\sqrt{$1}');
+  return out;
+}
+
+function formatMethodLabel(method: unknown) {
+  if (!method || typeof method !== 'string') return 'Verification';
   return method
     .replace(/-/g, ' ')
     .replace(/_/g, ' ')
@@ -324,6 +346,12 @@ function formatValue(value: unknown): string {
     return value.map(formatValue).join(', ');
   }
   if (typeof value === 'object' && value !== null) {
+    // Flatten simple key/value maps (e.g. a variable scope like { x: 2.5 })
+    // into "x = 2.5, y = -3.33" — readable text instead of raw JSON braces/quotes.
+    const objEntries = Object.entries(value as Record<string, unknown>);
+    if (objEntries.length > 0 && objEntries.every(([, v]) => typeof v !== 'object' || v === null)) {
+      return objEntries.map(([k, v]) => `${k} = ${formatValue(v)}`).join(', ');
+    }
     try {
       return JSON.stringify(value);
     } catch {
@@ -364,6 +392,49 @@ function getVerificationDetails(artifact: Artifact | null) {
   }
   if (meta.scope) {
     entries.push({ label: 'Evaluated values', value: formatValue(meta.scope) });
+  }
+
+  // CAS (Wolfram) / cross-method audit results live on artifact.cas / artifact.audit,
+  // not artifact.verification.meta — this data was previously computed and shown
+  // elsewhere on the page (the confirmed/discrepancy split) but never reached this
+  // panel, which is why it fell back to a single "Method" row after Advanced
+  // verification ran. Same row/label/value shape as the Tier-1 fields above.
+  if (artifact.cas?.used) {
+    entries.push({ label: 'CAS verdict', value: formatMethodLabel(artifact.cas.verdict) });
+    if (artifact.cas.expression_checked) {
+      entries.push({ label: 'Expression checked', value: artifact.cas.expression_checked });
+    }
+    if (artifact.cas.wolfram_result) {
+      entries.push({ label: 'Wolfram result', value: artifact.cas.wolfram_result });
+    }
+  }
+  if (artifact.audit?.used) {
+    entries.push({ label: 'Audit verdict', value: formatMethodLabel(artifact.audit.verdict) });
+    if (artifact.audit.audit_answer) {
+      entries.push({ label: 'Audited answer', value: artifact.audit.audit_answer });
+    }
+    if (artifact.audit.method) {
+      entries.push({ label: 'Audit method', value: formatMethodLabel(artifact.audit.method) });
+    }
+    if (artifact.audit.confidence) {
+      entries.push({ label: 'Confidence', value: formatMethodLabel(artifact.audit.confidence) });
+    }
+    if (artifact.audit.dimensional) {
+      const d = artifact.audit.dimensional;
+      entries.push({
+        label: 'Dimensional analysis',
+        value: !d.units_present
+          ? 'No units detected'
+          : d.units_consistent === true
+            ? 'Units present, consistent'
+            : d.units_consistent === false
+              ? 'Units present, inconsistent'
+              : 'Units present',
+      });
+    }
+    if (artifact.audit.note) {
+      entries.push({ label: 'Note', value: artifact.audit.note });
+    }
   }
 
   return entries;
@@ -493,7 +564,13 @@ export default function Home() {
   const contentOffset = sidebarWidth / 2;
 
   const examples = mode === 'math' ? MATH_EXAMPLES : PHYSICS_EXAMPLES;
-  const verificationDetails = getVerificationDetails(artifact);
+  // Live result (just-completed CAS/audit run) takes precedence over the
+  // solve-time artifact — same precedence rule as splitKind/wolframDisplay
+  // below, so the panel reflects a just-run Advanced verification without
+  // requiring a reload. A reloaded/persisted solve's artifact.cas/audit is
+  // already populated directly (Brief 08's applyAdvancedVerification), so
+  // this also covers that case.
+  const verificationDetails = getVerificationDetails(advancedVerifResult ?? artifact);
   const certaintyLabel = artifact ? getCertaintyLabel(artifact.verification.certainty) : null;
   const isActive = loading || !!artifact;
   // Server-driven Pro check (Phase 6b) — replaces the old build-time
@@ -516,6 +593,8 @@ export default function Home() {
     setOpenExplainIndex(null);
     setShowProofDetails(false);
     setAdvancedVerifResult(null);
+    setAdvancedVerifFired(false);
+    setAdvancedVerifLoading(false);
     setShowAdvancedVerifGate(false);
     setShowFormatHint(false);
     setMathKeyboardOpen(false);
@@ -591,6 +670,7 @@ export default function Home() {
 
     const expression = artifact?.graph?.expression || '';
     let timerId: ReturnType<typeof setTimeout>;
+    let exprTimerId: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
 
     const tryInit = () => {
@@ -602,18 +682,23 @@ export default function Home() {
         calculatorRef.current.destroy();
         calculatorRef.current = null;
       }
-      calculatorRef.current = window.Desmos.GraphingCalculator(desmosRef.current, {
+      const instance = window.Desmos.GraphingCalculator(desmosRef.current, {
         expressions: false,
         keypad: false,
         settingsMenu: false,
         zoomButtons: true,
         lockViewport: false,
       });
+      calculatorRef.current = instance;
       if (expression) {
-        // Small delay ensures Desmos internal state is ready before setting the expression
-        setTimeout(() => {
-          if (calculatorRef.current) {
-            calculatorRef.current.setExpression({ id: 'graph1', latex: expression });
+        // Small delay ensures Desmos internal state is ready before setting the
+        // expression. Guarded against calculatorRef pointing at a DIFFERENT
+        // (newer) instance by the time this fires — without the identity check,
+        // a leftover timeout from a fast close→reopen or artifact switch can
+        // stamp a stale expression onto the current calculator.
+        exprTimerId = setTimeout(() => {
+          if (calculatorRef.current === instance) {
+            instance.setExpression({ id: 'graph1', latex: toDesmosLatex(expression) });
           }
         }, 100);
       }
@@ -623,6 +708,7 @@ export default function Home() {
 
     return () => {
       clearTimeout(timerId);
+      if (exprTimerId) clearTimeout(exprTimerId);
       if (calculatorRef.current) {
         calculatorRef.current.destroy();
         calculatorRef.current = null;
@@ -1119,6 +1205,14 @@ export default function Home() {
       // fire the wedge animation optimistically; it is never trusted as the
       // gating decision on its own.
       if (res.data.should_auto_fire_verification && solveArtifact) {
+        // Converge with the manual path's UI state (handleAdvancedVerification):
+        // fired + loading must be set the same way regardless of trigger, so the
+        // button greys out identically whether verification ran automatically
+        // or was clicked. Reset in doSolve's per-solve reset block above already
+        // cleared advancedVerifFired/advancedResultReady/pendingAdvancedResult
+        // for this fresh artifact.
+        setAdvancedVerifFired(true);
+        setAdvancedVerifLoading(true);
         requestAnimationFrame(() => startWedgeSequence());
 
         const verifyPayload = {
@@ -1161,6 +1255,7 @@ export default function Home() {
           };
           advancedResultReady.current = true;
         }).finally(() => {
+          setAdvancedVerifLoading(false);
           // auto_fire_available flips after this; refresh so the sidebar/
           // upsell gate reflect it without waiting for the next full status poll.
           fetchBillingStatus(sessionData.session?.access_token);
@@ -2565,7 +2660,7 @@ export default function Home() {
                             <div className="text-[10px] uppercase tracking-[0.16em] text-zinc-500">
                               {detail.label}
                             </div>
-                            <div className={`${jetbrainsMono.className} mt-1 text-sm leading-6 text-zinc-200`}>{detail.value}</div>
+                            <div className={`${jetbrainsMono.className} mt-1 break-words text-sm leading-6 text-zinc-200`}>{detail.value}</div>
                           </div>
                         ))
                       ) : (
@@ -3021,7 +3116,7 @@ export default function Home() {
             <div className="relative h-[360px] w-full">
               <div ref={desmosRef} className="h-full w-full" />
               <a
-                href={`https://www.desmos.com/calculator?${new URLSearchParams({ expression: artifact.graph.expression }).toString()}`}
+                href={`https://www.desmos.com/calculator?${new URLSearchParams({ expression: toDesmosLatex(artifact.graph.expression) }).toString()}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="absolute bottom-3 right-3 text-[12px] text-zinc-400 transition hover:text-zinc-200"

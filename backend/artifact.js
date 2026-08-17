@@ -414,15 +414,26 @@ const certainty = mapVerificationToCertainty(
   if (graphable && !graphExpression) {
     graphable = false;
   }
-  // Guard: dy/dx results and unresolved implicit expressions are not plottable
+  // Guard: unresolved derivative notation (dy/dx, d/dx[...], y') is not plottable.
+  // Narrowed from a broader "has both x and y, doesn't start with y=" check that
+  // also rejected legitimate implicit curves Desmos CAN plot directly (circles,
+  // ellipses — e.g. "x^2+y^2=25", explicitly a graphable example in the prompt).
   if (
     graphable &&
     graphExpression &&
     (graphExpression.includes('dy/dx') ||
-     graphExpression.includes('dy') ||
-     (graphExpression.includes('=') && graphExpression.includes('y') && graphExpression.includes('x') &&
-      !graphExpression.trim().startsWith('y=')))
+     graphExpression.includes('d/dx') ||
+     graphExpression.includes('d/dy') ||
+     /\by'/.test(graphExpression))
   ) {
+    graphable = false;
+    graphExpression = '';
+  }
+  // Guard: a system's answer is a discrete point/solution set, not a single
+  // plottable curve — the schema carries one expression string, which cannot
+  // represent multiple simultaneous curves. Reject regardless of what the
+  // model returned for graphable.
+  if (graphable && normalized?.kind === 'system') {
     graphable = false;
     graphExpression = '';
   }

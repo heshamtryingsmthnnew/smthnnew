@@ -14,6 +14,7 @@ const tests = [
   'scripts/verify/persistVerification.test.js',
   'scripts/verify/rehydrateVerification.test.js',
   'scripts/verify/newSession.test.js',
+  'scripts/verify/preTermFixes.test.js',
 ];
 
 let allPassed = true;
