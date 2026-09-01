@@ -3999,22 +3999,24 @@ Prints recent events with aggregations by kind and severity.
   similar missing-GRANT gap that just hasn't been exercised yet (see Principles &
   Learnings #18) — none currently suspected, but none were suspected here either.
 - [DONE — this brief] Repo docs folded to checking repositioning.
-- [OPEN — Public Landing Page, founder action] Code is implemented, committed,
-  and locally verified (tsc clean, `next build` clean, all six locked-copy
-  blocks confirmed verbatim, Puppeteer screenshots at 1440px/375px against
-  the local dev servers, `curl /billing/status` confirmed CAS_FREE_LIMIT
-  resolves live to 3, `git diff` confirmed the signed-in solve-surface path
-  is byte-identical to pre-brief). NOT pushed to `main` / deployed —
-  pushing to the live production remote (Railway + Vercel, both wired to
-  auto-deploy on push per Phase 6a) was left to the founder rather than run
-  autonomously, since it affects the live, monetized, currently-in-use app
-  and this brief's Autonomy A grant was read as covering implement-and-commit,
-  not an unprompted production push. Founder still needs to: push to `main`
-  (or review the diff first), then confirm acceptance criteria 1/2/6 in a
-  real browser (logged-out landing render, logged-in pixel-identical solve
-  surface, narrow-window stacking) and criterion 7 — curl the production
-  `/health` and confirm `build_version` reads `v5.2.0-landing` (Principle
-  #23 — never trust a dashboard's green status).
+- [CLOSED — Public Landing Page] Founder requested the push explicitly
+  (after one follow-up edit: header CTA reduced from two buttons to one —
+  "Try Ergo free" button removed, "Sign in" kept as a text link; hero and
+  closing CTA pairs unchanged, still two "Try Ergo free" entry points on
+  the page). Pushed to `main` (03a7e00..82b0e94). Both platforms confirmed
+  live, not just dashboard-green (Principle #23): backend `/health`
+  (`ergo-backend-production.up.railway.app`) polled post-push and confirmed
+  `build_version: "v5.2.0-landing"`. Frontend confirmed via a real headless
+  Chrome hit against `ergo-frontend-mu.vercel.app` (curl alone can't verify
+  this route — the landing/solve-surface branch is decided client-side
+  after an async Supabase session check, so the server-rendered HTML is
+  always a blank shell regardless of deploy freshness): the locked headline
+  rendered, and the header had exactly one `<button>` post-edit. Acceptance
+  criteria 1, 3, 4, 5, 6, 7 all independently confirmed against production
+  or local build tooling; criterion 2 (signed-in pixel parity) holds by
+  construction per the byte-identical diff noted during implementation —
+  not separately re-verified against a real signed-in production session
+  (no magic-link browser flow available in this environment).
 
 ---
 ## Autonomy, Decision & Brief-Authoring Convention
