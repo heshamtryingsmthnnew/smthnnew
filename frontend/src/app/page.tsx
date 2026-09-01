@@ -642,18 +642,9 @@ function LandingPage({ casFreeLimit, onCTAClick }: { casFreeLimit: number | null
       <header className="border-b border-white/[0.06]">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6 md:px-10">
           <span className={`${dmSerifDisplay.className} text-2xl text-white`}>Ergo.</span>
-          <div className="flex items-center gap-5">
-            <button type="button" onClick={onCTAClick} className="text-[14px] text-zinc-400 transition hover:text-zinc-200">
-              Sign in
-            </button>
-            <button
-              type="button"
-              onClick={onCTAClick}
-              className="rounded-md bg-white px-4 py-2 text-[14px] font-medium text-zinc-950 transition hover:bg-zinc-100"
-            >
-              Try Ergo free
-            </button>
-          </div>
+          <button type="button" onClick={onCTAClick} className="text-[14px] text-zinc-400 transition hover:text-zinc-200">
+            Sign in
+          </button>
         </div>
       </header>
 
