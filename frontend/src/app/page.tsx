@@ -640,7 +640,7 @@ function LandingPage({ casFreeLimit, onCTAClick }: { casFreeLimit: number | null
     <main className="min-h-screen bg-zinc-950 text-zinc-100">
       {/* Header */}
       <header className="border-b border-white/[0.06]">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-6 md:px-10">
+        <div className="mx-auto flex max-w-[1600px] items-center justify-between px-6 py-6 md:px-12 xl:px-16">
           <span className={`${dmSerifDisplay.className} text-2xl text-white`}>Ergo.</span>
           <button type="button" onClick={onCTAClick} className="text-[14px] text-zinc-400 transition hover:text-zinc-200">
             Sign in
@@ -649,7 +649,7 @@ function LandingPage({ casFreeLimit, onCTAClick }: { casFreeLimit: number | null
       </header>
 
       {/* Hero */}
-      <section className="mx-auto max-w-6xl px-6 pb-20 pt-16 md:px-10 md:pb-28 md:pt-24">
+      <section className="mx-auto max-w-[1600px] px-6 pb-20 pt-16 md:px-12 md:pb-28 md:pt-24 xl:px-16">
         <div className="flex flex-col gap-14 lg:flex-row lg:items-center lg:gap-16">
           {/* Left column */}
           <div className="min-w-0 lg:w-[420px] lg:flex-shrink-0">
@@ -680,8 +680,10 @@ function LandingPage({ casFreeLimit, onCTAClick }: { casFreeLimit: number | null
             </p>
           </div>
 
-          {/* Right column — hero panel (static illustration, not live app UI) */}
-          <div className="min-w-0 flex-1">
+          {/* Right column — hero panel (static illustration, not live app UI).
+              Capped so it doesn't stretch into empty-looking whitespace on very
+              wide viewports — the panel's content is fixed-width, not fluid. */}
+          <div className="min-w-0 flex-1 lg:max-w-[820px]">
             <HeroPanel />
           </div>
         </div>
@@ -689,7 +691,7 @@ function LandingPage({ casFreeLimit, onCTAClick }: { casFreeLimit: number | null
 
       {/* Trust strip */}
       <section className="border-t border-white/[0.06]">
-        <div className="mx-auto max-w-6xl px-6 py-16 md:px-10 md:py-20">
+        <div className="mx-auto max-w-[1600px] px-6 py-16 md:px-12 md:py-20 xl:px-16">
           <div className="grid grid-cols-1 gap-x-12 gap-y-12 md:grid-cols-3">
             <div>
               <p className="text-[11px] uppercase tracking-[0.2em] text-zinc-600">01 — Deterministic</p>
