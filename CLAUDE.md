@@ -429,15 +429,19 @@ Free tier is the discovery and conversion engine.
 ```
 9. Implementation Phases
 
-Current priorities (checking repositioning, see Product Identity — Checking):
-1. Finish collections — functional and quiet, nothing past functional (per
-   DECISION_SHEET_grouping_model.md).
-2. Check-mode decision sheet (mockup-first) → check flow build.
-3. Step-diagnostic quality on user-submitted work — tested against real
-   wrong answers.
-4. Phase 6: deployment + Stripe, as specced.
-5. Launch: sentence locked from real check cases; share permalinks live;
-   campus push timed to term.
+Current priorities (direction reset 2026-11-29, see STRATEGIC_DECISIONS.md):
+1. Check feasibility spike, run on calculus. Gates everything below. Must
+   answer whether calculus derivation steps can be checked
+   deterministically with math.js.
+2. Check mode (mockup-first, check-mode decision sheet) built together
+   with share permalinks + server-rendered public pages (§14). Custom
+   domain is a prerequisite for any indexable page.
+3. Collections — after check mode, target before spring midterms.
+   Mockup-first, per DECISION_SHEET_grouping_model.md.
+4. Export — after collections. PDF and LaTeX first; Anki after.
+Held: Interactive Mode (design question open). Absorbed into check mode:
+proof-panel redesign. Physics: no new investment until the calculus check
+is proven. Stripe live keys: deferred, target before first spring midterm.
 
 Everything else in the 5b/6 backlog (Export, extended Collections,
 Interactive Mode) waits unless it directly serves the check launch.
@@ -2159,6 +2163,9 @@ UI Fixes 2 (UI_FIXES_2_BRIEF.md) ✅ COMPLETE
     explicitly out of this brief's scope ("no pricing experiments").
 
 🔲 Phase 7 — Interactive Mode (Full)
+  ⚠ HELD (2026-11-29) — design question open: unverified conversational AI
+  math inside a product where every answer carries a verification state.
+  No brief until resolved. See STRATEGIC_DECISIONS.md, Direction reset.
   Conversational follow-up on solved problems. UI already scaffolded
   (interactive bookmark tab, interactiveMode state). Full behavior
   post-deployment only. interactiveMode never resets between solves.
@@ -4017,6 +4024,22 @@ Prints recent events with aggregations by kind and severity.
   construction per the byte-identical diff noted during implementation —
   not separately re-verified against a real signed-in production session
   (no magic-link browser flow available in this environment).
+- [OPEN — gating] Check feasibility spike has not been run. First item in
+  the locked build order (STRATEGIC_DECISIONS.md, Direction reset
+  2026-11-29). Nothing downstream starts before it reports.
+- [OPEN — prerequisite] Custom domain. Required before any public
+  indexable page ships; both services are still on platform-default
+  domains.
+- [OPEN — design decision] Interactive Mode held pending the
+  unverified-conversational-math question.
+- [OPEN — proposed, not locked] Curated founder-authored SEO library and
+  the two narrow rule amendments it needs (programmatic-pages ordering;
+  browse index for the curated library only). Existing §11a and §14 rules
+  stand unchanged until the founder locks the amendments.
+- [OPEN — proposed] One-time exam-period pass alongside the $12 monthly
+  plan.
+- [OPEN] Production events not yet verified landing in Supabase. The
+  30-day conversion-data clock starts only when this is verified.
 
 ---
 ## Autonomy, Decision & Brief-Authoring Convention
