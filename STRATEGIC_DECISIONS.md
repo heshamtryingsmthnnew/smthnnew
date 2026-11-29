@@ -501,6 +501,77 @@ problems + real wrong answers) before launch copy locks — discovered from
 the product's best moment, not invented.
 
 ---
+## LOGGED — Verdict-informed re-solve on discrepancy (post-term question)
+
+**Status:** Open. Do not act. Revisit trigger below.
+
+### The question
+
+When Tier 3 CAS (or Tier 1) returns a discrepancy, should the system run one
+bounded re-solve — the model told only "your previous answer failed independent
+verification" — then re-verify the new attempt deterministically?
+
+### What is explicitly ruled out (permanent, not part of this question)
+
+- **Feeding the CAS answer back to the model** ("here is the correct answer,
+  reverse-engineer the working"). Rejected: models rationalize toward a known
+  target — they produce fluent derivations that reach the given answer whether
+  or not the derivation is sound. The result is a verified final answer sitting
+  on unverifiable, plausibility-optimized steps. The proof is the product;
+  this enriches exactly the surface verification cannot police (deriv/
+  application/conceptual steps are never equivalence-checkable) under a badge
+  that says Verified. This is the fabricated-proof failure mode, built in.
+- **CAS-first pipeline inversion** (run CAS/deterministic engine first, model
+  derives the working afterward). Rejected on three independent grounds:
+  (1) dependency — CAS cannot formulate its own query; the model's
+  interpretation layer is what makes CAS callable, so CAS-first points the
+  dependency backward; (2) pedagogy — CAS returns results, not teachable
+  working, so the model still writes the steps, now toward a known answer =
+  the rationalization machine on every solve; (3) economics — CAS confirmation
+  is the metered scarce good the billing model rests on (free taste, Pro
+  unlock, auto-fire demo); a paid external API call as step one of every free
+  solve deletes the conversion engine. Physics has no CAS at all (hence the
+  cross-method audit), so the inversion doesn't generalize across subjects.
+
+### The live question, narrowly
+
+The verdict-informed retry keeps every invariant intact: the model receives
+only a failure signal (never the target answer), the retry is re-verified
+deterministically, deterministic systems remain the sole correctness
+authority. It would plausibly raise the rate of solves that end Verified
+instead of Discrepancy.
+
+### The design tension that must be resolved before building
+
+A solve that silently retried until it agreed with CAS launders a discrepancy
+the user arguably deserved to see. The product promise is "never silently
+wrong," not "always right" — a caught hallucination is the system working,
+and hiding the catch weakens the trust story the product is built on.
+
+If ever built, the retry must be disclosed on the trust surface (e.g. "first
+attempt failed independent verification; re-derived and confirmed"). Open
+sub-question: whether that disclosure is a trust *feature* (the machine
+visibly catching and correcting itself) or noise. Disclosure copy would be
+Tier B (verification copy).
+
+Secondary considerations logged for the eventual decision sheet:
+- Cost: a retry doubles model spend on discrepancy solves; bound to one
+  attempt, never loop.
+- Metering: does a retry consume a second CAS confirmation from the user's
+  meter? (Lean: no — the user asked one question; but the CAS call cost is
+  real. Resolve in the sheet.)
+- Scope: math only. Physics audit disagreement is a signal, not a verdict —
+  it must never trigger an automatic re-solve.
+
+### Revisit trigger
+
+Post-term, and only with data: after 30 days of verified production events,
+measure the actual discrepancy rate. If discrepancies are rare (<2–3% of
+solves), the retry buys little and adds surface area — leave it. If they are
+common enough to be a felt UX problem or a visible trust cost, write the
+decision sheet then. Do not build ahead of the measurement.
+
+---
 
 ## LOCKED — Direction reset (2026-11-29)
 
@@ -590,8 +661,10 @@ changes nothing.
   session. Target: before the first spring midterm.
 
 ---
+
 ## REVISION LOG
 
 - **Initial draft** — Logged after conversation about moving from "validated solver" to potential "workflow environment." Decided to defer all expansion decisions until post-Phase 5 conversion data exists.
 - **Second entry** — Added audience decision (students, locked), validation architecture map (three-tier expansion path, word problem separation, CAS scope and limits), and build order confirmation (UI pass → 2b → 2c → 3 → 4 → 5).
+- **2026-09-01** — Logged the verdict-informed re-solve-on-discrepancy question (post-term, do not act; 30-day discrepancy-rate trigger). No code changed — this is a log-only entry per the file's own "do not act on these" rule.
 - **Direction reset (2026-11-29)** — Income as top-priority design criterion; spring calculus cohort as test bed; build order locked (spike → check mode + permalinks → collections → export); nothing cut; interactive mode held; curated SEO library and its two rule amendments logged as proposed, not locked.
