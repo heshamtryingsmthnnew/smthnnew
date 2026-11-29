@@ -4024,7 +4024,7 @@ Prints recent events with aggregations by kind and severity.
   construction per the byte-identical diff noted during implementation —
   not separately re-verified against a real signed-in production session
   (no magic-link browser flow available in this environment).
-- [OPEN — gating] Check feasibility spike has not been run. First item in
+- [OPEN — gating] Check feasibility spike run on 2026-11-29 — results in scripts/spike/REPORT.md — awaiting founder decision. First item in
   the locked build order (STRATEGIC_DECISIONS.md, Direction reset
   2026-11-29). Nothing downstream starts before it reports.
 - [OPEN — prerequisite] Custom domain. Required before any public

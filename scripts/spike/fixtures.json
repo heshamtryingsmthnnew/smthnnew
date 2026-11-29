@@ -1,0 +1,179 @@
+[
+  {
+    "id": "W1", "set": "wrong", "error_class": "dropped chain-rule factor",
+    "problem": "Differentiate f(x) = sin(x^2) * e^x",
+    "working": [
+      "Product rule: f'(x) = (sin(x^2))' * e^x + sin(x^2) * (e^x)'",
+      "= cos(x^2) * e^x + sin(x^2) * e^x",
+      "= e^x (cos(x^2) + sin(x^2))"
+    ],
+    "first_wrong_step": 2,
+    "error_claim": { "type": "derivative", "of": "sin(x^2)*exp(x)", "wrt": "x", "result": "cos(x^2)*exp(x)+sin(x^2)*exp(x)" },
+    "final_claim": { "type": "derivative", "of": "sin(x^2)*exp(x)", "wrt": "x", "result": "exp(x)*(cos(x^2)+sin(x^2))" }
+  },
+  {
+    "id": "W2", "set": "wrong", "error_class": "quotient rule terms reversed",
+    "problem": "Differentiate f(x) = x^2 / (x + 1)",
+    "working": [
+      "f'(x) = [x^2 * 1 - (x + 1) * 2x] / (x + 1)^2",
+      "= (x^2 - 2x^2 - 2x) / (x + 1)^2",
+      "= (-x^2 - 2x) / (x + 1)^2"
+    ],
+    "first_wrong_step": 1,
+    "error_claim": { "type": "derivative", "of": "x^2/(x+1)", "wrt": "x", "result": "(x^2*1-(x+1)*2*x)/(x+1)^2" },
+    "final_claim": { "type": "derivative", "of": "x^2/(x+1)", "wrt": "x", "result": "(-x^2-2*x)/(x+1)^2" }
+  },
+  {
+    "id": "W3", "set": "wrong", "error_class": "missing 1/2 from inner derivative",
+    "problem": "Find the integral of 1 / (2x + 1) dx",
+    "working": [
+      "∫ 1/(2x + 1) dx = ∫ (2x + 1)^(-1) dx",
+      "= ln|2x + 1| + C"
+    ],
+    "first_wrong_step": 2,
+    "error_claim": { "type": "antiderivative", "integrand": "1/(2*x+1)", "wrt": "x", "result": "log(abs(2*x+1))" },
+    "final_claim": { "type": "antiderivative", "integrand": "1/(2*x+1)", "wrt": "x", "result": "log(abs(2*x+1))" }
+  },
+  {
+    "id": "W4", "set": "wrong", "error_class": "u-substitution, du factor dropped",
+    "problem": "Find the integral of x * cos(x^2) dx",
+    "working": [
+      "Let u = x^2, so du = 2x dx",
+      "∫ x cos(x^2) dx = ∫ cos(u) du",
+      "= sin(u) + C",
+      "= sin(x^2) + C"
+    ],
+    "first_wrong_step": 2,
+    "error_claim": { "type": "substitution", "integrand_x": "x*cos(x^2)", "u": "x^2", "integrand_u": "cos(u)" },
+    "final_claim": { "type": "antiderivative", "integrand": "x*cos(x^2)", "wrt": "x", "result": "sin(x^2)" }
+  },
+  {
+    "id": "W5", "set": "wrong", "error_class": "substitution without changing bounds",
+    "problem": "Evaluate the integral from 1 to 2 of 2x * e^(x^2) dx",
+    "working": [
+      "Let u = x^2, du = 2x dx",
+      "∫ from 1 to 2 of 2x e^(x^2) dx = ∫ from 1 to 2 of e^u du",
+      "= e^2 - e^1"
+    ],
+    "first_wrong_step": 2,
+    "error_claim": { "type": "definite_equivalence", "lhs": { "integrand": "2*x*exp(x^2)", "var": "x", "a": "1", "b": "2" }, "rhs": { "integrand": "exp(u)", "var": "u", "a": "1", "b": "2" } },
+    "final_claim": { "type": "definite_value", "integrand": "2*x*exp(x^2)", "var": "x", "a": "1", "b": "2", "value": "exp(2)-exp(1)" }
+  },
+  {
+    "id": "W6", "set": "wrong", "error_class": "integration by parts sign",
+    "problem": "Find the integral of x * e^x dx",
+    "working": [
+      "Let u = x, dv = e^x dx, so du = dx, v = e^x",
+      "∫ x e^x dx = x e^x + ∫ e^x dx",
+      "= x e^x + e^x + C"
+    ],
+    "first_wrong_step": 2,
+    "error_claim": { "type": "antiderivative", "integrand": "x*exp(x)", "wrt": "x", "result": "x*exp(x)", "remaining": [ { "coef": "1", "integrand": "exp(x)" } ] },
+    "final_claim": { "type": "antiderivative", "integrand": "x*exp(x)", "wrt": "x", "result": "x*exp(x)+exp(x)" }
+  },
+  {
+    "id": "W7", "set": "wrong", "error_class": "algebra slip in expansion (after a correct derivative)",
+    "problem": "Differentiate f(x) = (3x^2 - 2)^4 and expand",
+    "working": [
+      "f'(x) = 4(3x^2 - 2)^3 * 6x",
+      "= 24x(3x^2 - 2)^3",
+      "= 24x(27x^6 - 54x^4 + 12x^2 - 8)",
+      "= 648x^7 - 1296x^5 + 288x^3 - 192x"
+    ],
+    "first_wrong_step": 3,
+    "error_claim": { "type": "equivalence", "from": "24*x*(3*x^2-2)^3", "to": "24*x*(27*x^6-54*x^4+12*x^2-8)", "vars": ["x"] },
+    "final_claim": { "type": "derivative", "of": "(3*x^2-2)^4", "wrt": "x", "result": "648*x^7-1296*x^5+288*x^3-192*x" }
+  },
+  {
+    "id": "W8", "set": "wrong", "error_class": "power rule applied to an exponential",
+    "problem": "Differentiate f(x) = 2^x + x^3",
+    "working": [
+      "f'(x) = d/dx(2^x) + d/dx(x^3)",
+      "= x * 2^(x - 1) + 3x^2"
+    ],
+    "first_wrong_step": 2,
+    "error_claim": { "type": "derivative", "of": "2^x+x^3", "wrt": "x", "result": "x*2^(x-1)+3*x^2" },
+    "final_claim": { "type": "derivative", "of": "2^x+x^3", "wrt": "x", "result": "x*2^(x-1)+3*x^2" }
+  },
+  {
+    "id": "W9", "set": "wrong", "error_class": "implicit differentiation, dy/dx missing on y^2",
+    "problem": "Find dy/dx for x^2 + xy + y^2 = 7",
+    "working": [
+      "2x + (y + x dy/dx) + 2y = 0",
+      "x dy/dx = -2x - y - 2y",
+      "dy/dx = (-2x - 3y) / x"
+    ],
+    "first_wrong_step": 1,
+    "error_claim": { "type": "implicit_derivative", "expr": "x^2+x*y+y^2-7", "wrt": "x", "dep": "y", "result": "2*x+(y+x*yp)+2*y" },
+    "final_claim": { "type": "equivalence", "from": "-(2*x+y)/(x+2*y)", "to": "(-2*x-3*y)/x", "vars": ["x", "y"] }
+  },
+  {
+    "id": "W10", "set": "wrong", "error_class": "arithmetic slip in final evaluation",
+    "problem": "Evaluate the integral from 0 to 2 of (3x^2 + 1) dx",
+    "working": [
+      "= [x^3 + x] from 0 to 2",
+      "= (8 + 2) - (0 + 0)",
+      "= 12"
+    ],
+    "first_wrong_step": 3,
+    "error_claim": { "type": "evaluation", "expr": "(8+2)-(0+0)", "value": "12" },
+    "final_claim": { "type": "definite_value", "integrand": "3*x^2+1", "var": "x", "a": "0", "b": "2", "value": "12" }
+  },
+  {
+    "id": "C1", "set": "control", "error_class": null,
+    "problem": "Differentiate f(x) = x^2 * ln(x)",
+    "working": [
+      "f'(x) = 2x * ln(x) + x^2 * (1/x)",
+      "= 2x ln(x) + x",
+      "= x(2 ln(x) + 1)"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "derivative", "of": "x^2*log(x)", "wrt": "x", "result": "x*(2*log(x)+1)" }
+  },
+  {
+    "id": "C2", "set": "control", "error_class": null,
+    "problem": "Find the integral of x * cos(x^2) dx",
+    "working": [
+      "Let u = x^2, so du = 2x dx",
+      "∫ x cos(x^2) dx = (1/2) ∫ cos(u) du",
+      "= (1/2) sin(u) + C",
+      "= (1/2) sin(x^2) + C"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "antiderivative", "integrand": "x*cos(x^2)", "wrt": "x", "result": "0.5*sin(x^2)" }
+  },
+  {
+    "id": "C3", "set": "control", "error_class": null,
+    "problem": "Find the integral of x * e^x dx",
+    "working": [
+      "Let u = x, dv = e^x dx, so du = dx, v = e^x",
+      "∫ x e^x dx = x e^x - ∫ e^x dx",
+      "= x e^x - e^x + C"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "antiderivative", "integrand": "x*exp(x)", "wrt": "x", "result": "x*exp(x)-exp(x)" }
+  },
+  {
+    "id": "C4", "set": "control", "error_class": null,
+    "problem": "Evaluate the integral from 1 to 2 of 2x * e^(x^2) dx",
+    "working": [
+      "Let u = x^2, du = 2x dx. When x = 1, u = 1; when x = 2, u = 4",
+      "∫ from 1 to 2 of 2x e^(x^2) dx = ∫ from 1 to 4 of e^u du",
+      "= e^4 - e"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "definite_value", "integrand": "2*x*exp(x^2)", "var": "x", "a": "1", "b": "2", "value": "exp(4)-exp(1)" }
+  },
+  {
+    "id": "C5", "set": "control", "error_class": null,
+    "problem": "Differentiate f(x) = sin(x) / cos(x)",
+    "working": [
+      "f'(x) = (cos(x) * cos(x) + sin(x) * sin(x)) / cos(x)^2",
+      "= (cos^2(x) + sin^2(x)) / cos^2(x)",
+      "= 1 / cos^2(x)",
+      "= sec^2(x)"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "derivative", "of": "sin(x)/cos(x)", "wrt": "x", "result": "sec(x)^2" }
+  }
+]
