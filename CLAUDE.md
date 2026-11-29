@@ -4024,9 +4024,13 @@ Prints recent events with aggregations by kind and severity.
   construction per the byte-identical diff noted during implementation —
   not separately re-verified against a real signed-in production session
   (no magic-link browser flow available in this environment).
-- [OPEN — gating] Check feasibility spike run on 2026-11-29 — results in scripts/spike/REPORT.md — awaiting founder decision. First item in
-  the locked build order (STRATEGIC_DECISIONS.md, Direction reset
-  2026-11-29). Nothing downstream starts before it reports.
+- [OPEN — awaiting founder decision] Check spike. Round 1 (2026-11-29,
+  author-written fixtures, prompt written with sight of them): 30/30 —
+  mechanism validated, generalization untested
+  (scripts/spike/REPORT.md). Round 2 (blind, frozen prompt and checker)
+  run 2026-11-29 — results in scripts/spike/REPORT_holdout.md. Amending the
+  locked step-verification spec for calculus derivation steps is a
+  Tier B founder decision on these results.
 - [OPEN — prerequisite] Custom domain. Required before any public
   indexable page ships; both services are still on platform-default
   domains.

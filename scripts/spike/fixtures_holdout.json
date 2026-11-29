@@ -1,0 +1,172 @@
+[
+  {
+    "id": "H1", "set": "wrong", "error_class": "chain rule dropped inside ln (LaTeX input)",
+    "problem": "Differentiate f(x) = \\ln(x^2 + 1)",
+    "working": [
+      "f'(x) = \\frac{1}{x^2+1}",
+      "= (x^2+1)^{-1}"
+    ],
+    "first_wrong_step": 1,
+    "error_claim": { "type": "derivative", "of": "log(x^2+1)", "wrt": "x", "result": "1/(x^2+1)" },
+    "final_claim": { "type": "derivative", "of": "log(x^2+1)", "wrt": "x", "result": "(x^2+1)^(-1)" },
+    "final_expected": "mismatch"
+  },
+  {
+    "id": "H2", "set": "wrong", "error_class": "product + chain combined in one line, inner factor dropped",
+    "problem": "Differentiate f(x) = x^3 * cos(2x)",
+    "working": [
+      "Using the product rule and chain rule together: f'(x) = 3x^2 cos(2x) - x^3 sin(2x)",
+      "so f'(x) = x^2(3cos(2x) - x sin(2x))"
+    ],
+    "first_wrong_step": 1,
+    "error_claim": { "type": "derivative", "of": "x^3*cos(2*x)", "wrt": "x", "result": "3*x^2*cos(2*x)-x^3*sin(2*x)" },
+    "final_claim": { "type": "derivative", "of": "x^3*cos(2*x)", "wrt": "x", "result": "x^2*(3*cos(2*x)-x*sin(2*x))" },
+    "final_expected": "mismatch"
+  },
+  {
+    "id": "H3", "set": "control", "error_class": null,
+    "problem": "Find the integral of sin(x) * cos(x) dx",
+    "working": [
+      "Let u = sin(x), du = cos(x) dx",
+      "∫ sin(x)cos(x) dx = ∫ u du = u^2/2 + C",
+      "= sin^2(x)/2 + C"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "antiderivative", "integrand": "sin(x)*cos(x)", "wrt": "x", "result": "sin(x)^2/2" },
+    "final_expected": "verified"
+  },
+  {
+    "id": "H4", "set": "control", "error_class": null,
+    "problem": "Find the integral of 2 sin(x) cos(x) dx",
+    "working": [
+      "Use the identity 2 sin(x)cos(x) = sin(2x)",
+      "∫ sin(2x) dx = -cos(2x)/2 + C"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "antiderivative", "integrand": "2*sin(x)*cos(x)", "wrt": "x", "result": "-cos(2*x)/2" },
+    "final_expected": "verified"
+  },
+  {
+    "id": "H5", "set": "control", "error_class": null,
+    "problem": "Differentiate y = x^x",
+    "working": [
+      "Take ln of both sides: ln y = x ln x",
+      "Differentiate both sides: (1/y) y' = ln x + 1",
+      "y' = y(ln x + 1) = x^x (ln x + 1)"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "derivative", "of": "x^x", "wrt": "x", "result": "x^x*(log(x)+1)" },
+    "final_expected": "verified"
+  },
+  {
+    "id": "H6", "set": "wrong", "error_class": "wrong v in parts setup + sign slip at the end; errors cancel, final answer correct",
+    "problem": "Evaluate the integral from 0 to π/2 of x cos(x) dx",
+    "working": [
+      "u = x, dv = cos(x) dx, so du = dx, v = -sin(x)",
+      "∫ x cos(x) dx = -x sin(x) + ∫ sin(x) dx",
+      "= -x sin(x) - cos(x)",
+      "From 0 to π/2: (-(π/2) - 0) - (0 - 1) = 1 - π/2",
+      "= π/2 - 1"
+    ],
+    "first_wrong_step": 1,
+    "error_claim": { "type": "antiderivative", "integrand": "cos(x)", "wrt": "x", "result": "-sin(x)" },
+    "final_claim": { "type": "definite_value", "integrand": "x*cos(x)", "var": "x", "a": "0", "b": "pi/2", "value": "pi/2-1" },
+    "final_expected": "verified"
+  },
+  {
+    "id": "H7", "set": "wrong", "error_class": "simplification slip after a correct chain rule (words + fractional powers)",
+    "problem": "Differentiate f(x) = sqrt(4x + 1)",
+    "working": [
+      "rewrite as (4x+1)^(1/2)",
+      "by the chain rule, f'(x) = (1/2)(4x+1)^(-1/2) · 4",
+      "which simplifies to 1/(2 sqrt(4x+1))"
+    ],
+    "first_wrong_step": 3,
+    "error_claim": { "type": "equivalence", "from": "(1/2)*(4*x+1)^(-1/2)*4", "to": "1/(2*sqrt(4*x+1))", "vars": ["x"] },
+    "final_claim": { "type": "derivative", "of": "sqrt(4*x+1)", "wrt": "x", "result": "1/(2*sqrt(4*x+1))" },
+    "final_expected": "mismatch"
+  },
+  {
+    "id": "H8", "set": "wrong", "error_class": "derivative of cos remembered with the wrong sign (LaTeX)",
+    "problem": "\\frac{d}{dx}\\left[e^{x}\\cos x\\right]",
+    "working": [
+      "\\frac{d}{dx}[e^x \\cos x] = e^x \\cos x + e^x \\sin x",
+      "= e^x(\\cos x + \\sin x)"
+    ],
+    "first_wrong_step": 1,
+    "error_claim": { "type": "derivative", "of": "exp(x)*cos(x)", "wrt": "x", "result": "exp(x)*cos(x)+exp(x)*sin(x)" },
+    "final_claim": { "type": "derivative", "of": "exp(x)*cos(x)", "wrt": "x", "result": "exp(x)*(cos(x)+sin(x))" },
+    "final_expected": "mismatch"
+  },
+  {
+    "id": "H9", "set": "wrong", "error_class": "skipped steps, missing 1/2 in antiderivative",
+    "problem": "Evaluate the integral from 0 to 1 of x/(x^2 + 1) dx",
+    "working": [
+      "= [ln(x^2+1)]_0^1",
+      "= ln 2"
+    ],
+    "first_wrong_step": 1,
+    "error_claim": { "type": "antiderivative", "integrand": "x/(x^2+1)", "wrt": "x", "result": "log(x^2+1)" },
+    "final_claim": { "type": "definite_value", "integrand": "x/(x^2+1)", "var": "x", "a": "0", "b": "1", "value": "log(2)" },
+    "final_expected": "mismatch"
+  },
+  {
+    "id": "H10", "set": "wrong", "error_class": "second derivative, product-rule sign slip",
+    "problem": "Find f''(x) for f(x) = x e^(-x)",
+    "working": [
+      "f'(x) = e^(-x) - x e^(-x)",
+      "f''(x) = -e^(-x) - e^(-x) - x e^(-x)",
+      "= -(x + 2) e^(-x)"
+    ],
+    "first_wrong_step": 2,
+    "error_claim": { "type": "derivative", "of": "exp(-x)-x*exp(-x)", "wrt": "x", "result": "-exp(-x)-exp(-x)-x*exp(-x)" },
+    "final_claim": { "type": "derivative", "of": "exp(-x)-x*exp(-x)", "wrt": "x", "result": "-(x+2)*exp(-x)" },
+    "final_expected": "mismatch"
+  },
+  {
+    "id": "H11", "set": "control", "error_class": null,
+    "problem": "Differentiate f(x) = \\sin^3(2x)",
+    "working": [
+      "Chain rule twice: f'(x) = 3\\sin^2(2x) \\cdot \\cos(2x) \\cdot 2",
+      "= 6\\sin^2(2x)\\cos(2x)"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "derivative", "of": "sin(2*x)^3", "wrt": "x", "result": "6*sin(2*x)^2*cos(2*x)" },
+    "final_expected": "verified"
+  },
+  {
+    "id": "H12", "set": "control", "error_class": null,
+    "problem": "Find dy/dx for x^2 + y^2 = 25",
+    "working": [
+      "2x + 2y y' = 0",
+      "y' = -x/y"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "equivalence", "from": "-(2*x)/(2*y)", "to": "-x/y", "vars": ["x", "y"] },
+    "final_expected": "verified"
+  },
+  {
+    "id": "H13", "set": "control", "error_class": null,
+    "problem": "Find the integral of 2x/(x^2 - 4) dx",
+    "working": [
+      "Let u = x^2 - 4, du = 2x dx",
+      "∫ 2x/(x^2-4) dx = ∫ du/u = ln|u| + C",
+      "= ln|x^2 - 4| + C"
+    ],
+    "first_wrong_step": null,
+    "final_claim": { "type": "antiderivative", "integrand": "2*x/(x^2-4)", "wrt": "x", "result": "log(abs(x^2-4))" },
+    "final_expected": "verified"
+  },
+  {
+    "id": "H14", "set": "wrong", "error_class": "problem copied wrong, then differentiated correctly",
+    "problem": "Differentiate f(x) = x^3 - 5x^2",
+    "working": [
+      "f(x) = x^3 - 3x^2",
+      "f'(x) = 3x^2 - 6x"
+    ],
+    "first_wrong_step": 1,
+    "error_claim": { "type": "equivalence", "from": "x^3-5*x^2", "to": "x^3-3*x^2", "vars": ["x"] },
+    "final_claim": { "type": "derivative", "of": "x^3-5*x^2", "wrt": "x", "result": "3*x^2-6*x" },
+    "final_expected": "mismatch"
+  }
+]
