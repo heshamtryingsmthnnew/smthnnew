@@ -662,9 +662,35 @@ changes nothing.
 
 ---
 
+## LOCKED — Check grading model: carry-forward (2026-11-30)
+
+**Status:** Locked by founder, 2026-11-30.
+
+- Each line of a student's working is checked against the student's own
+  previous work, not against the true answer.
+- An error is flagged on the line where it is made. Lines that correctly
+  follow from an error are not flagged again. Independent errors are each
+  flagged where they occur.
+- The final answer is checked against the original problem and reported
+  as a separate verdict.
+
+**Why:** the product promise is "the exact step where it broke". Checking
+every line against the truth lights up every line after the first error,
+which buries that step. This is how a human marker grades follow-through.
+
+**Cost:** a student who carries one error forward sees one flag, not
+several. The final-answer verdict must make the consequence visible.
+
+**Implementation consequence:** the model never chooses what a line is
+compared with; it points to the line it continues from, and the checker
+builds the reference (spike round 3, BRIEF_check_spike_round3.md).
+
+---
+
 ## REVISION LOG
 
 - **Initial draft** — Logged after conversation about moving from "validated solver" to potential "workflow environment." Decided to defer all expansion decisions until post-Phase 5 conversion data exists.
 - **Second entry** — Added audience decision (students, locked), validation architecture map (three-tier expansion path, word problem separation, CAS scope and limits), and build order confirmation (UI pass → 2b → 2c → 3 → 4 → 5).
 - **2026-09-01** — Logged the verdict-informed re-solve-on-discrepancy question (post-term, do not act; 30-day discrepancy-rate trigger). No code changed — this is a log-only entry per the file's own "do not act on these" rule.
 - **Direction reset (2026-11-29)** — Income as top-priority design criterion; spring calculus cohort as test bed; build order locked (spike → check mode + permalinks → collections → export); nothing cut; interactive mode held; curated SEO library and its two rule amendments logged as proposed, not locked.
+- **Check grading model (2026-11-30)** — Carry-forward grading locked: errors flagged where made, consequences not re-flagged, final answer verdict separate.

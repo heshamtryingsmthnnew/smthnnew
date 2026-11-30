@@ -4024,13 +4024,15 @@ Prints recent events with aggregations by kind and severity.
   construction per the byte-identical diff noted during implementation —
   not separately re-verified against a real signed-in production session
   (no magic-link browser flow available in this environment).
-- [OPEN — awaiting founder decision] Check spike. Round 1 (2026-11-29,
-  author-written fixtures, prompt written with sight of them): 30/30 —
-  mechanism validated, generalization untested
-  (scripts/spike/REPORT.md). Round 2 (blind, frozen prompt and checker)
-  run 2026-11-29 — results in scripts/spike/REPORT_holdout.md. Amending the
-  locked step-verification spec for calculus derivation steps is a
-  Tier B founder decision on these results.
+- [OPEN — awaiting founder decision] Check spike. Round 1 (2026-11-29):
+  30/30 on author-written fixtures; mechanism validated. Round 2 (blind,
+  frozen): one control false positive (H5) and one wrong-reference flag
+  (H10); both traced to the model choosing references
+  (scripts/spike/REPORT_holdout.md). Round 3: v2 with carry-forward
+  grading (locked 2026-11-30) and checker-built references; Phase A
+  regression in scripts/spike/REPORT_v2_regression.md, Phase B blind
+  results pending. Amending the locked step-verification spec is a Tier B
+  founder decision on these results.
 - [OPEN — prerequisite] Custom domain. Required before any public
   indexable page ships; both services are still on platform-default
   domains.
